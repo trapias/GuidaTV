@@ -320,17 +320,20 @@ export class Recordings {
       UPDATE recordings SET status = ?, error = ?, partial = ?, uploadAfter = ?, outcomeAt = ? WHERE id = ?
       RETURNING id, title, channelName, partial, filename, archiveTarget, movieWishId
     `)
-    const notify = status === 'saved' && this.telegram
-    if (notify) this.db.exec('BEGIN')
+    const finalize = status === 'saved' && (this.telegram || !partial)
+    if (finalize) this.db.exec('BEGIN')
     let row
     try {
       row = query.get(status, error, partial, uploadAfter, outcomeAt, id)
-      if (notify) {
-        if (row) this.telegram.saved(row, archivedName(row))
+      if (finalize) {
+        if (row) {
+          if (row.movieWishId && !row.partial) this.movies.remove(row.movieWishId)
+          this.telegram?.saved(row, archivedName(row))
+        }
         this.db.exec('COMMIT')
       }
     } catch (err) {
-      if (notify) this.db.exec('ROLLBACK')
+      if (finalize) this.db.exec('ROLLBACK')
       throw err
     }
     if (outcomeAt && row?.movieWishId) {

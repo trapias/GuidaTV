@@ -5,7 +5,6 @@ const textKey = text => String(text || '').normalize('NFD').replace(/\p{M}/gu, '
 const keys = values => [...new Set(values.map(textKey).filter(Boolean))]
 const withoutArticle = title => title.replace(/^(?:il|lo|la|i|gli|le|l) /, '')
 const active = job => ['scheduled', 'recording', 'waiting'].includes(job.status)
-const complete = job => job.status === 'saved' && !job.partial
 const airingKey = (channel, start) => JSON.stringify([channel, start])
 const directingCredit = description => /(?:^|[.!?;\n]\s*)regia(?:\s+di\s+|\s*:\s*)([^;\n]+)(?:;\s*([^;\n]+))?/i.exec(description || '')
 
@@ -48,6 +47,12 @@ export class MovieWishes {
       );
       CREATE INDEX IF NOT EXISTS recordings_movie_wish ON recordings(movieWishId) WHERE movieWishId IS NOT NULL;
     `)
+    const completed = this.db.prepare(`
+      SELECT id FROM movie_wishes WHERE EXISTS (
+        SELECT 1 FROM recordings WHERE movieWishId = movie_wishes.id AND status = 'saved' AND partial = 0
+      )
+    `).all()
+    for (const { id } of completed) this.remove(id)
   }
 
   add({ id: tmdbId = null, title, year = null, original, aliases = [], directors = [], poster = null }, titleOnly) {
@@ -99,7 +104,7 @@ export class MovieWishes {
 
   state(wish, byTitle) {
     const jobs = this.db.prepare('SELECT * FROM recordings WHERE movieWishId = ? ORDER BY start DESC').all(wish.id)
-    const job = jobs.find(complete) || jobs.find(active)
+    const job = jobs.find(active)
     if (job) return { job, candidates: [] }
     const skipped = new Set(this.db.prepare('SELECT channel, start FROM movie_wish_skips WHERE wishId = ?').all(wish.id)
       .map(row => airingKey(row.channel, row.start)))

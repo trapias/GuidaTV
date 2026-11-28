@@ -1091,7 +1091,7 @@ sheet.addEventListener('close', () => {
 
 const movieWishStatus = {
   searching: 'In attesa del palinsesto', review: 'Da confermare', scheduled: 'Programmata',
-  recording: 'In registrazione', waiting: 'In attesa di trasferimento', saved: 'Salvata sul NAS',
+  recording: 'In registrazione', waiting: 'In attesa di trasferimento',
 }
 const filmTitle = film => film.year ? `${film.title} (${film.year})` : film.title
 

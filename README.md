@@ -89,7 +89,7 @@ GuidaTV confronta il titolo e gli eventuali titoli alternativi italiani. Riconos
 
 Il pulsante **TMDB** apre la scheda del film sia dai risultati della ricerca sia dalla lista. Per un titolo inserito a mano, il pulsante compare quando GuidaTV trova una corrispondenza.
 
-GuidaTV sceglie la prima messa in onda utilizzabile senza superare il limite delle registrazioni simultanee. Una replica può essere prenotata se la cattura precedente fallisce o resta parziale. Lo stato passa a **Salvata sul NAS** dopo una registrazione completa. Usa **Salta passaggio** sulla singola prenotazione per aspettarne un’altra. **Rimuovi** dalla lista ferma la ricerca e lascia in coda le prenotazioni già create.
+GuidaTV sceglie la prima messa in onda utilizzabile senza superare il limite delle registrazioni simultanee. Una replica può essere prenotata se la cattura precedente fallisce o resta parziale. Dopo il salvataggio completo sul NAS, il film esce da **Film da registrare** e trovi il file in **Registrazioni → Salvate**. Usa **Salta passaggio** sulla singola prenotazione per aspettarne un’altra. **Rimuovi** dalla lista ferma la ricerca e lascia in coda le prenotazioni già create.
 
 ### Notifiche Telegram
 
@@ -110,7 +110,7 @@ In **Registrazioni** puoi cercare per titolo o canale anche oltre le prime dieci
 
 GuidaTV cattura in MPEG-TS nel volume locale e trasferisce al NAS un MP4. Quando il flusso HLS dichiara più risoluzioni, sceglie la più alta con l’audio associato. A parità di risoluzione preferisce il bitrate più alto. Se la variante scelta non parte, prova le tracce predefinite. Audio e video vengono copiati senza ricodifica. Se la copia dell’audio AAC fallisce per un errore del filtro ADTS, GuidaTV ricodifica l’audio e conserva il video originale.
 
-Se il trasferimento fallisce, il file resta in locale e viene ritentato dopo un minuto. In **Registrazioni** trovi il prossimo tentativo, durata e dimensione quando disponibili e un contatore dei nuovi esiti per browser. L’elenco **Salvate** si riallinea mentre è aperto se sposti o elimini un file dal NAS.
+Se il trasferimento fallisce, il file resta in locale e viene ritentato dopo un minuto. In **Registrazioni** trovi il prossimo tentativo, durata e dimensione quando disponibili e un contatore dei nuovi esiti per browser. **Salvate** mostra dieci registrazioni alla volta e si riallinea mentre è aperto se sposti o elimini un file dal NAS. I file sul NAS si conservano finché li gestisci tu.
 
 Per salvare i film in una cartella separata sullo stesso NAS, imposta `GUIDATV_SMB_MOVIE_SHARE` nel file `.env`, ad esempio `//nas.local/Video/Film registrati`. La scelta vale per i nuovi trasferimenti. Per i film riconosciuti GuidaTV usa il titolo nel nome del file e aggiunge l’anno, se disponibile.
 

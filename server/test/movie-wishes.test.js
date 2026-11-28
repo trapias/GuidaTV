@@ -52,8 +52,10 @@ test('sceglie una replica senza conflitti, ignora gli omonimi e continua dopo un
     assert.equal(newJob.movieWishId, id)
     queue.update(newJob.id, 'saved')
     queue.movies.sync(now)
-    assert.equal(queue.movies.list(now)[0].status, 'saved')
+    assert.deepEqual(queue.movies.list(now), [])
+    assert.equal(queue.getById(newJob.id).status, 'saved')
     assert.equal(queue.list().length, 3)
+    assert.notEqual(queue.movies.add({ id: 123, title: 'La città', year: 2021 }, false).id, id)
   })
 })
 
