@@ -4,6 +4,55 @@ import { dirname, relative } from 'node:path'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
+const MAX_MANIFEST_BYTES = 512 * 1024
+const STREAM_TAG = '#EXT-X-STREAM-INF:'
+
+export function bestHlsProgram(manifest) {
+  if (!manifest.startsWith('#EXTM3U')) return null
+  let best = null
+  let attributes, program = 0
+  for (const raw of manifest.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (line.startsWith(STREAM_TAG)) attributes = line.slice(STREAM_TAG.length)
+    if (!attributes || !line || line.startsWith('#')) continue
+    const index = program++
+    const resolution = /(?:^|,)RESOLUTION=(\d+)x(\d+)(?:,|$)/i.exec(attributes)
+    const bandwidth = Number(/(?:^|,)BANDWIDTH=(\d+)(?:,|$)/i.exec(attributes)?.[1]) || 0
+    attributes = undefined
+    if (!resolution) continue
+    const pixels = Number(resolution[1]) * Number(resolution[2])
+    if (pixels && (!best || pixels > best.pixels || pixels === best.pixels && bandwidth > best.bandwidth)) {
+      best = { index, pixels, bandwidth }
+    }
+  }
+  return best?.index ?? null
+}
+
+export async function recordingStream(stream, signal, fetchImpl = fetch) {
+  const url = URL.parse(stream.url)
+  if (!url || !['http:', 'https:'].includes(url.protocol) || (!stream.hls && !/\.m3u8$/i.test(url.pathname))) return stream
+  const timeout = AbortSignal.timeout(2500)
+  const ua = stream.ua || 'GuidaTV'
+  try {
+    const response = await fetchImpl(url, {
+      headers: { 'User-Agent': ua, ...(stream.referrer && { Referer: stream.referrer }) },
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+    if (!response.ok || !response.body) {
+      await response.body?.cancel()
+      return stream
+    }
+    let manifest = '', size = 0
+    const decoder = new TextDecoder()
+    for await (const chunk of response.body) {
+      size += chunk.byteLength
+      if (size > MAX_MANIFEST_BYTES) return stream
+      manifest += decoder.decode(chunk, { stream: true })
+    }
+    const program = bestHlsProgram(manifest + decoder.decode())
+    return program === null ? stream : { ...stream, ua, program }
+  } catch { return stream }
+}
 
 export function streamInputArgs(stream) {
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-fflags', '+genpts', '-rw_timeout', '15000000',
@@ -11,7 +60,8 @@ export function streamInputArgs(stream) {
   if (stream.ua) args.push('-user_agent', stream.ua)
   if (stream.referrer) args.push('-referer', stream.referrer)
   if (stream.liveStartIndex != null) args.push('-live_start_index', String(stream.liveStartIndex))
-  return [...args, '-i', stream.url, '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-f', 'mpegts']
+  const input = stream.program == null ? '0' : `0:p:${stream.program}`
+  return [...args, '-i', stream.url, '-map', `${input}:v:0`, '-map', `${input}:a:0`, '-c', 'copy', '-f', 'mpegts']
 }
 
 export async function remuxMp4(inputs, output, signal) {

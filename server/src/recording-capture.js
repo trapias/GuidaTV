@@ -2,13 +2,31 @@ import { spawn } from 'node:child_process'
 import { mkdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { streamInputArgs } from './ffmpeg.js'
+import { recordingStream, streamInputArgs } from './ffmpeg.js'
 
 export async function fileSize(path) {
   try { return (await stat(path)).size } catch (error) {
     if (error.code === 'ENOENT') return 0
     throw error
   }
+}
+
+export async function runRecording(stream, path, signal, onSpawn) {
+  const selected = await recordingStream(stream, signal)
+  const choices = selected.program == null ? [stream] : [selected, stream]
+  let exit = { code: null, started: false }
+  for (const choice of choices) {
+    if (signal.aborted) break
+    const child = spawn('ffmpeg', [...streamInputArgs(choice), '-y', path], { stdio: 'ignore' })
+    onSpawn(child)
+    exit = await new Promise(resolve => {
+      child.once('error', () => resolve({ code: null, started: false }))
+      child.once('close', (code, signal) => resolve({ code, signal, started: true }))
+    })
+    onSpawn(null)
+    if (choice === choices.at(-1) || signal.aborted || !exit.started || await fileSize(path)) break
+  }
+  return exit
 }
 
 export function captureDynamic(row, source, directory) {
@@ -49,12 +67,10 @@ export function captureDynamic(row, source, directory) {
       }
       if (abort.signal.aborted) break
       if (stream) {
-        if (!hasMedia && Date.now() > row.start + 5000) reason ||= 'Registrazione avviata dopo l’inizio'
         const processStarted = Date.now()
-        child = spawn('ffmpeg', [...streamInputArgs(stream), '-y', path], { stdio: 'ignore' })
-        const { code, signal } = await new Promise(resolve => {
-          child.once('error', () => resolve({ code: null }))
-          child.once('close', (code, signal) => resolve({ code, signal }))
+        const { code, signal, started } = await runRecording(stream, path, abort.signal, ff => {
+          child = ff
+          if (ff && !hasMedia && Date.now() > row.start + 5000) reason ||= 'Registrazione avviata dopo l’inizio'
         })
         clearTimeout(killTimer)
         child = null
@@ -62,7 +78,7 @@ export function captureDynamic(row, source, directory) {
         if (bytes) hasMedia = true
         else await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error })
         if (abort.signal.aborted) {
-          if (code !== 0 && code !== 255 && !(forcedStop && signal === 'SIGKILL')) reason ||= 'Lo stream si è interrotto'
+          if (started && code !== 0 && code !== 255 && !(forcedStop && signal === 'SIGKILL')) reason ||= 'Lo stream si è interrotto'
           break
         }
         failure = bytes ? 'Lo stream si è interrotto' : 'Nessun video ricevuto da TV8'

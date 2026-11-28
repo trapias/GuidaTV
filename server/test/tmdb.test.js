@@ -55,3 +55,26 @@ test('cache negativa temporanea; gli errori non vengono memorizzati', async () =
   await assert.rejects(tmdb.lookup('Altro'))
   assert.equal(calls, 4)
 })
+
+test('cerca più versioni e carica titoli alternativi italiani e regia del film scelto', async () => {
+  const requests = []
+  const tmdb = createTmdb({ credential: 'chiave', fetchImpl: async url => {
+    requests.push(url)
+    if (url.pathname.endsWith('/search/movie')) return Response.json({ results: [
+      { id: 1, title: 'Film', original_title: 'Film', release_date: '1984-06-01' },
+      { id: 2, title: 'Film', original_title: 'The Film', release_date: '2021-07-02', poster_path: '/abc.jpg' },
+    ] })
+    return Response.json({ id: 2, title: 'Film', original_title: 'The Film', release_date: '2021-07-02',
+      alternative_titles: { titles: [{ iso_3166_1: 'IT', title: 'Altro titolo' }, { iso_3166_1: 'DE', title: 'Ignorato' }] },
+      credits: { crew: [{ job: 'Director', name: 'Regista' }, { job: 'Producer', name: 'Produttore' }] },
+    })
+  } })
+  const results = await tmdb.searchMovies('Film')
+  assert.deepEqual(results.map(movie => [movie.id, movie.year]), [[1, 1984], [2, 2021]])
+  assert.equal(results[1].poster, 'https://image.tmdb.org/t/p/w92/abc.jpg')
+  const movie = await tmdb.movieDetails(2)
+  assert.deepEqual(movie.aliases, ['Altro titolo'])
+  assert.deepEqual(movie.directors, ['Regista'])
+  assert.equal(requests[1].searchParams.get('append_to_response'), 'credits,alternative_titles')
+  assert.deepEqual(await createTmdb().searchMovies('Film'), [])
+})

@@ -1,12 +1,13 @@
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { readdir, rename, rm, statfs, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { mediaDuration, remuxMp4, streamInputArgs } from './ffmpeg.js'
+import { mediaDuration, remuxMp4 } from './ffmpeg.js'
 import { guideChange, titleKey } from './recording-guide.js'
-import { captureDynamic, fileSize } from './recording-capture.js'
+import { MovieWishes } from './movie-wishes.js'
+import { TelegramNotifications } from './telegram.js'
+import { captureDynamic, fileSize, runRecording } from './recording-capture.js'
 import { encodeMovieMetadata, movieMetadata, moviePoster } from './vsmeta.js'
 
 const MIN_FREE = 1024 ** 3
@@ -27,7 +28,7 @@ function archiveName(title, channel, start, id) {
 }
 
 export class Recordings {
-  constructor({ directory, store, archive, movieArchive, before, after, limit = 2, sources = new Map(), videoStationMetadata = false, log = console }) {
+  constructor({ directory, store, archive, movieArchive, before, after, limit = 2, sources = new Map(), videoStationMetadata = false, telegram, log = console }) {
     this.directory = directory
     this.store = store
     this.archive = archive
@@ -68,11 +69,13 @@ export class Recordings {
       stoppedAt: 'INTEGER', uploadAfter: 'INTEGER NOT NULL DEFAULT 0',
       kind: "TEXT NOT NULL DEFAULT 'guide'", subtitle: 'TEXT', episode: 'TEXT', seriesId: 'TEXT',
       durationMs: 'INTEGER', bytes: 'INTEGER', outcomeAt: 'INTEGER', movieMetadata: 'TEXT',
-      watchGuide: 'INTEGER NOT NULL DEFAULT 0', guideCheckedAt: 'INTEGER', archiveTarget: 'TEXT',
+      watchGuide: 'INTEGER NOT NULL DEFAULT 0', guideCheckedAt: 'INTEGER', archiveTarget: 'TEXT', movieWishId: 'TEXT',
     }
     for (const [name, type] of Object.entries(additions)) {
       if (!columns.includes(name)) this.db.exec(`ALTER TABLE recordings ADD COLUMN ${name} ${type}`)
     }
+    this.movies = new MovieWishes(this)
+    this.telegram = telegram && new TelegramNotifications(this.db, { ...telegram, log, signal: this.abort.signal })
   }
 
   list() {
@@ -229,17 +232,17 @@ export class Recordings {
     return [...conflicts].sort((a, b) => a.captureFrom - b.captureFrom)
   }
 
-  add(channel, name, programme, { before = this.before, after = this.after, kind = 'guide', seriesId = null } = {}) {
+  add(channel, name, programme, { before = this.before, after = this.after, kind = 'guide', seriesId = null, movieWishId = null } = {}) {
     const id = randomUUID()
     const metadata = kind === 'guide' && movieMetadata(programme)
     this.db.prepare(`
       INSERT INTO recordings (id, channel, channelName, title, start, end, captureFrom, captureTo, filename, status,
-        kind, subtitle, episode, seriesId, movieMetadata)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?)
+        kind, subtitle, episode, seriesId, movieMetadata, movieWishId)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?, ?)
       ON CONFLICT(channel, start) DO NOTHING
     `).run(id, channel, name, programme.t, programme.s, programme.e, programme.s - before,
       programme.e + after, archiveName(programme.t, name, programme.s, id), kind, programme.sub || null,
-      programme.episode || null, seriesId, metadata ? JSON.stringify(metadata) : null)
+      programme.episode || null, seriesId, metadata ? JSON.stringify(metadata) : null, movieWishId)
     return this.get(channel, programme.s)
   }
 
@@ -267,6 +270,11 @@ export class Recordings {
     const rule = row.kind === 'guide' && this.seriesFor(row.channel, row.title)
     this.db.exec('BEGIN')
     try {
+      if (row.movieWishId) {
+        this.movies.skip(row.movieWishId, row.channel, row.start)
+        const change = this.change(row)
+        if (change) this.movies.skip(row.movieWishId, row.channel, change.s)
+      }
       if (rule && row.status === 'scheduled') {
         const skip = this.db.prepare('INSERT OR IGNORE INTO series_skips VALUES (?, ?, ?)')
         skip.run(rule.id, row.start, row.episode)
@@ -308,8 +316,26 @@ export class Recordings {
   update(id, status, error = null, partial = 0) {
     const uploadAfter = status === 'waiting' ? Date.now() : 0
     const outcomeAt = status === 'saved' || status === 'failed' ? Date.now() : null
-    this.db.prepare('UPDATE recordings SET status = ?, error = ?, partial = ?, uploadAfter = ?, outcomeAt = ? WHERE id = ?')
-      .run(status, error, partial, uploadAfter, outcomeAt, id)
+    const query = this.db.prepare(`
+      UPDATE recordings SET status = ?, error = ?, partial = ?, uploadAfter = ?, outcomeAt = ? WHERE id = ?
+      RETURNING id, title, channelName, partial, filename, archiveTarget, movieWishId
+    `)
+    const notify = status === 'saved' && this.telegram
+    if (notify) this.db.exec('BEGIN')
+    let row
+    try {
+      row = query.get(status, error, partial, uploadAfter, outcomeAt, id)
+      if (notify) {
+        if (row) this.telegram.saved(row, archivedName(row))
+        this.db.exec('COMMIT')
+      }
+    } catch (err) {
+      if (notify) this.db.exec('ROLLBACK')
+      throw err
+    }
+    if (outcomeAt && row?.movieWishId) {
+      try { this.movies.sync() } catch (err) { this.log.warn('Film da registrare:', err.message) }
+    }
   }
 
   async measure(id, path, bytes) {
@@ -413,6 +439,7 @@ export class Recordings {
       else this.update(row.id, 'scheduled')
     }
     this.timer = setInterval(() => this.tick(), 2000)
+    this.telegram?.start(() => this.movies.reviewAlerts())
     this.tick()
   }
 
@@ -439,6 +466,10 @@ export class Recordings {
       }
       const stream = this.source(row.channel)
       if (!diskFull && stream && this.active.size < this.limit) {
+        if (row.movieWishId && this.movies.replaced(row)) {
+          this.update(row.id, 'failed', 'Il palinsesto ora indica un programma diverso')
+          continue
+        }
         if (this.videoStationMetadata || this.movieArchive) this.rememberMovie(row)
         if (stream.resolve) this.captureResolved(row, stream)
         else this.capture(row, stream)
@@ -482,30 +513,35 @@ export class Recordings {
 
   capture(row, stream) {
     const path = join(this.directory, this.localName(row.id))
+    const abort = new AbortController()
     let reason = Date.now() > row.start + 5000 ? 'Registrazione avviata dopo l’inizio' : null
     this.update(row.id, 'recording', reason)
-    const ff = spawn('ffmpeg', [...streamInputArgs(stream), '-y', path], { stdio: 'ignore' })
-    let stoppedAt
+    let ff, stoppedAt, finished = false
     let killTimer, timer
     const stop = (error, at) => {
-      if (killTimer || ff.exitCode !== null || ff.signalCode !== null || !ff.kill('SIGINT')) return false
+      if (abort.signal.aborted || finished || (ff && !ff.kill('SIGINT'))) return false
       if (error) reason = error
       stoppedAt = at
-      killTimer = setTimeout(() => ff.kill('SIGKILL'), 5000)
+      abort.abort()
+      if (ff) killTimer = setTimeout(() => ff?.kill('SIGKILL'), 5000)
       return true
     }
     const extend = until => {
-      if (killTimer || ff.exitCode !== null || ff.signalCode !== null) return false
+      if (abort.signal.aborted || finished) return false
       row.captureTo = until
       clearTimeout(timer)
       timer = setTimeout(stop, Math.max(0, until - Date.now()))
       return true
     }
     extend(row.captureTo)
-    ff.on('error', () => { reason = 'Impossibile avviare FFmpeg' })
-    const done = new Promise(resolve => ff.once('close', resolve)).then(async code => {
+    const done = runRecording(stream, path, abort.signal, child => {
+      ff = child
+      if (child && Date.now() > row.start + 5000) reason ||= 'Registrazione avviata dopo l’inizio'
+    }).then(async ({ code, started }) => {
+      finished = true
       clearTimeout(timer)
       clearTimeout(killTimer)
+      if (!started && !abort.signal.aborted) reason ||= 'Impossibile avviare FFmpeg'
       const bytes = await fileSize(path)
       if (!bytes) {
         this.update(row.id, 'failed', reason || 'Nessun video ricevuto')
@@ -583,7 +619,7 @@ export class Recordings {
     clearInterval(this.timer)
     this.abort.abort()
     for (const capture of this.active.values()) capture.stop('Registrazione interrotta dal riavvio')
-    await Promise.allSettled([this.ticking, this.upload, ...[...this.archiveChecks.values()].map(check => check.result),
+    await Promise.allSettled([this.telegram?.stop(), this.ticking, this.upload, ...[...this.archiveChecks.values()].map(check => check.result),
       ...[...this.active.values()].map(capture => capture.done)])
     this.db.close()
   }

@@ -81,6 +81,22 @@ In **Impostazioni → Profili margini** puoi salvare nel browser i tuoi margini 
 
 Il limite predefinito è di 2 catture simultanee. Puoi impostarlo da 1 a 8 con `RECORDINGS_MAX_CONCURRENT`. Quando una prenotazione o un’estensione supererebbe il limite, GuidaTV mostra le sovrapposizioni e chiede conferma. Se una cattura è in attesa, parte quando si libera un posto e il programma è ancora in onda. Applica le modifiche a `.env` con `docker compose up -d --no-deps web`.
 
+### Film da registrare quando passano in TV
+
+In **Registrazioni → Film da registrare → Aggiungi un film**, cerca il titolo su TMDB e scegli la versione dall’anno e dalla locandina. Per la ricerca integrata configura `TMDB_API_KEY` in `.env`. Puoi anche inserire il titolo e, se lo conosci, l’anno a mano. Premi **Registra quando passa in TV**. La lista è salvata sul server, che controlla i canali registrabili quando aggiorna la guida anche con l’app chiusa.
+
+GuidaTV confronta il titolo e gli eventuali titoli alternativi italiani. Riconosce anche un articolo iniziale omesso dal palinsesto. Prenota automaticamente quando la guida conferma l’anno o la regia. Se l’identità resta incerta, trovi la messa in onda in **Da confermare** con gli orari e la descrizione disponibile. Per un titolo che conosci bene puoi spuntare **Registra anche se coincide solo il titolo esatto** quando lo aggiungi.
+
+Il pulsante **TMDB** apre la scheda del film sia dai risultati della ricerca sia dalla lista. Per un titolo inserito a mano, il pulsante compare quando GuidaTV trova una corrispondenza.
+
+GuidaTV sceglie la prima messa in onda utilizzabile senza superare il limite delle registrazioni simultanee. Una replica può essere prenotata se la cattura precedente fallisce o resta parziale. Lo stato passa a **Salvata sul NAS** dopo una registrazione completa. Usa **Salta passaggio** sulla singola prenotazione per aspettarne un’altra. **Rimuovi** dalla lista ferma la ricerca e lascia in coda le prenotazioni già create.
+
+### Notifiche Telegram
+
+Il contatore **Registrazioni** segnala anche i film da confermare. Per ricevere gli avvisi con l’app chiusa, puoi attivare Telegram. GuidaTV avvisa quando trova una messa in onda da confermare e dopo il trasferimento di una registrazione sul NAS. Il messaggio indica il nome del file e segnala se la registrazione è parziale.
+
+In `.env` imposta `GUIDATV_TELEGRAM_BOT_TOKEN` con il token completo del bot e `GUIDATV_TELEGRAM_CHAT_ID` con l’ID della chat di destinazione. Per un topic di gruppo puoi aggiungere `GUIDATV_TELEGRAM_THREAD_ID`. Puoi usare gli stessi valori di Hermes. GuidaTV usa il bot solo per inviare messaggi e lascia a Hermes la ricezione dei comandi. Per un canale, il bot deve avere il permesso di pubblicare. Applica con `docker compose up -d --no-deps web` e controlla lo stato in **Impostazioni → Verifica configurazione**. [Documentazione Telegram Bot API](https://core.telegram.org/bots/api#sendmessage)
+
 ### Gestire la coda e i cambi di orario
 
 In **Registrazioni** puoi cercare per titolo o canale anche oltre le prime dieci voci di ogni sezione. Le sezioni **In corso**, **Programmate** e **Salvate** si possono richiudere. Le registrazioni fallite restano in **Da verificare** finché le rimuovi.
@@ -92,7 +108,9 @@ In **Registrazioni** puoi cercare per titolo o canale anche oltre le prime dieci
 
 ### Salvare gli MP4 e archiviare i film
 
-GuidaTV cattura in MPEG-TS nel volume locale e trasferisce al NAS un MP4. Audio e video vengono copiati senza ricodifica. Se la copia dell’audio AAC fallisce per un errore del filtro ADTS, GuidaTV ricodifica l’audio e conserva il video originale. Se il trasferimento fallisce, il file resta in locale e viene ritentato dopo un minuto. In **Registrazioni** trovi il prossimo tentativo, durata e dimensione quando disponibili e un contatore dei nuovi esiti per browser. L’elenco **Salvate** si riallinea mentre è aperto se sposti o elimini un file dal NAS.
+GuidaTV cattura in MPEG-TS nel volume locale e trasferisce al NAS un MP4. Quando il flusso HLS dichiara più risoluzioni, sceglie la più alta con l’audio associato. A parità di risoluzione preferisce il bitrate più alto. Se la variante scelta non parte, prova le tracce predefinite. Audio e video vengono copiati senza ricodifica. Se la copia dell’audio AAC fallisce per un errore del filtro ADTS, GuidaTV ricodifica l’audio e conserva il video originale.
+
+Se il trasferimento fallisce, il file resta in locale e viene ritentato dopo un minuto. In **Registrazioni** trovi il prossimo tentativo, durata e dimensione quando disponibili e un contatore dei nuovi esiti per browser. L’elenco **Salvate** si riallinea mentre è aperto se sposti o elimini un file dal NAS.
 
 Per salvare i film in una cartella separata sullo stesso NAS, imposta `GUIDATV_SMB_MOVIE_SHARE` nel file `.env`, ad esempio `//nas.local/Video/Film registrati`. La scelta vale per i nuovi trasferimenti. Per i film riconosciuti GuidaTV usa il titolo nel nome del file e aggiunge l’anno, se disponibile.
 

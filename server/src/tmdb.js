@@ -1,6 +1,6 @@
 import { readFile, rename, writeFile } from 'node:fs/promises'
 
-const API = 'https://api.themoviedb.org/3/search/movie'
+const API = 'https://api.themoviedb.org/3/'
 const WEB = 'https://www.themoviedb.org/search/movie'
 const MAX_PAGE = 1024 * 1024
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
@@ -40,18 +40,28 @@ export function createTmdb({ credential = '', cacheFile, fetchImpl = fetch, now 
   }
   const link = hit => hit ? `https://www.themoviedb.org/movie/${hit.id}` : null
 
-  async function searchApi(title, year) {
-    const url = new URL(API)
-    url.searchParams.set('query', title)
-    url.searchParams.set('language', 'it-IT')
+  async function requestApi(path, params) {
+    const url = new URL(path, API)
+    url.search = new URLSearchParams({ language: 'it-IT', ...params })
     if (!bearer) url.searchParams.set('api_key', credential)
     const response = await fetchImpl(url, {
       headers: bearer ? { Authorization: `Bearer ${credential}` } : {}, signal: AbortSignal.timeout(6000),
     })
     if (!response.ok) { await response.body?.cancel(); throw new Error(`TMDB: HTTP ${response.status}`) }
-    const { results = [] } = await response.json()
-    return link(pick(results.filter(r => Number.isInteger(r.id)).map(r => ({
-      id: r.id, title: r.title, original: r.original_title, year: Number(/^\d{4}/.exec(r.release_date)?.[0]) || null })), title, year))
+    return response.json()
+  }
+
+  const movie = data => ({
+    id: data.id, title: data.title, original: data.original_title,
+    year: Number(/^\d{4}/.exec(data.release_date)?.[0]) || null,
+    poster: /^\/[\w-]+\.(?:jpg|png)$/i.test(data.poster_path || '') ? `https://image.tmdb.org/t/p/w92${data.poster_path}` : null,
+  })
+  async function findMovies(title) {
+    const { results = [] } = await requestApi('search/movie', { query: title })
+    return results.filter(r => Number.isSafeInteger(r.id) && r.id > 0 && r.title).map(movie)
+  }
+  async function searchApi(title, year) {
+    return link(pick(await findMovies(title), title, year))
   }
 
   async function searchWeb(title, year) {
@@ -71,6 +81,21 @@ export function createTmdb({ credential = '', cacheFile, fetchImpl = fetch, now 
   const search = credential ? searchApi : searchWeb
 
   return {
+    searchable: Boolean(credential),
+    async searchMovies(query) {
+      if (!credential) return []
+      const title = String(query || '').trim().slice(0, 200)
+      return title.length >= 2 ? (await findMovies(title)).slice(0, 10) : []
+    },
+    async movieDetails(id) {
+      if (!credential || !Number.isSafeInteger(id) || id <= 0) return null
+      const data = await requestApi(`movie/${id}`, { append_to_response: 'credits,alternative_titles' })
+      if (data.id !== id || !data.title) return null
+      return { ...movie(data),
+        aliases: (data.alternative_titles?.titles || []).filter(item => item.iso_3166_1 === 'IT').map(item => item.title),
+        directors: (data.credits?.crew || []).filter(person => person.job === 'Director').map(person => person.name),
+      }
+    },
     async lookup(title, year) {
       title = String(title || '').trim().slice(0, 200)
       year = /^(?:18|19|20|21)\d{2}$/.test(year) ? Number(year) : 0

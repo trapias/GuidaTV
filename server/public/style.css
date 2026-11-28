@@ -149,6 +149,15 @@ a.btn[hidden]{display:none}
 .recording-profile{min-width:0;margin:0 0 12px;padding:10px;border:1px solid var(--line);border-radius:10px}
 .recording-margins{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .recording-feedback ul{margin:6px 0 0;padding-inline-start:20px}
+.movie-wish-box>summary{cursor:pointer;font-weight:600;margin-bottom:6px}
+.movie-wish-box p{margin:6px 0}
+.movie-wish-heading{display:flex;align-items:start;justify-content:space-between;gap:10px}
+.movie-wish-result{min-width:0;flex:1}
+.movie-wish-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.movie-wish-check{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:14px}
+.sh .movie-wish-poster{width:54px;height:81px;flex:none;object-fit:cover}
+.tmdb-credit{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--mute)}
+.sh .tmdb-credit img{width:62px;height:auto;display:block;border-radius:0;background:transparent}
 @media (max-width:600px){
   .bar{gap:8px}
   h1{font-size:16px}

@@ -15,6 +15,7 @@ import { resolveTv8 } from './tv8.js'
 import { raiChannels, resolveRai } from './rai.js'
 import { createTmdb } from './tmdb.js'
 import { createPrimeVideo } from './prime-video.js'
+import { telegramConfig } from './telegram.js'
 
 const PORT = Number(process.env.PORT || 8080)
 const EPG_URL = process.env.EPG_URL || 'http://epg:3000/guide.xml'
@@ -55,6 +56,8 @@ const recordings = recordingShare && new Recordings({
   limit: /^[1-8]$/.test(process.env.RECORDINGS_MAX_CONCURRENT) ? Number(process.env.RECORDINGS_MAX_CONCURRENT) : 2,
   sources: recordingSources,
   videoStationMetadata: process.env.RECORDINGS_VSMETA === '1',
+  telegram: telegramConfig({ token: process.env.TELEGRAM_BOT_TOKEN, chatId: process.env.TELEGRAM_CHAT_ID,
+    threadId: process.env.TELEGRAM_THREAD_ID }),
 })
 let playback
 if (recordings && process.env.RECORDINGS_BROWSER === '1') {
@@ -138,7 +141,8 @@ async function setupApi(req, res) {
   return json(res, {
     guide: { ok: ok && !lastError, loadedAt, channels: guideChannels, refreshEnabled: Boolean(EPG_REFRESH_URL) },
     recording: Boolean(recordings), nas: nasCheckResult ?? null, freeBytes: disk ? disk.bavail * disk.bsize : null,
-    player: Boolean(playback), playerConfigured: process.env.RECORDINGS_BROWSER === '1', channels,
+    player: Boolean(playback), playerConfigured: process.env.RECORDINGS_BROWSER === '1',
+    telegram: Boolean(recordings?.telegram), channels,
   }, 200, 'no-store')
 }
 
@@ -197,16 +201,56 @@ function publicRecording({ movieMetadata, ...row }) {
   return movie?.title ? { ...row, movie: { title: movie.title, year: movie.year || null } } : row
 }
 
+async function movieWishApi(q, res, method) {
+  const wishes = recordings.movies
+  if (method === 'DELETE') {
+    return wishes.remove(q.get('id') || '') ? json(res, { ok: true }) :
+      json(res, { error: 'Film non trovato nella lista' }, 404)
+  }
+  if (method !== 'POST') return json(res, { error: 'Metodo non consentito' }, 405)
+  if (q.has('id')) {
+    const job = wishes.confirm(q.get('id'), q.get('c'), num(q.get('s'), NaN), num(q.get('e'), NaN))
+    if (job?.conflict) return json(res, { error: 'Questa messa in onda si sovrappone a troppi impegni' }, 409)
+    return job ? json(res, { id: job.id }, 201, 'no-store') :
+      json(res, { error: 'La proposta è cambiata. Aggiorna la lista e ricontrolla il palinsesto' }, 409)
+  }
+  let movie
+  if (q.has('tmdb')) {
+    const id = num(q.get('tmdb'), NaN)
+    if (!tmdb.searchable || !Number.isSafeInteger(id) || id <= 0) {
+      return json(res, { error: 'Scegli un film TMDB o inserisci il titolo a mano' }, 400)
+    }
+    try { movie = await tmdb.movieDetails(id) } catch { return json(res, { error: 'Dettagli TMDB non disponibili' }, 502) }
+    if (!movie) return json(res, { error: 'Film non trovato su TMDB' }, 404)
+  } else {
+    const title = q.get('title')?.trim()
+    const year = q.get('year')
+    if (!title || title.length > 200 || (year && !/^(?:18|19|20|21)\d{2}$/.test(year))) {
+      return json(res, { error: 'Inserisci un titolo e, se lo conosci, l’anno di uscita' }, 400)
+    }
+    movie = { title, year: year ? Number(year) : null }
+  }
+  const wish = wishes.add(movie, q.get('titleOnly') === '1')
+  if (!wish) return json(res, { error: 'Inserisci un titolo con lettere o numeri' }, 400)
+  wishes.sync()
+  return json(res, wish, 201, 'no-store')
+}
+
 async function recordingApi(q, res, req) {
   if (!recordings) return json(res, { error: 'Registrazioni disattivate' }, 404)
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (q.get('view') === 'series') return json(res, recordings.listSeries(), 200, 'no-store')
+    if (q.get('view') === 'movies') return json(res, { movies: recordings.movies.list(), tmdb: tmdb.searchable }, 200, 'no-store')
+    if (q.get('view') === 'tmdb') {
+      try { return json(res, await tmdb.searchMovies(q.get('q')), 200, 'no-store') }
+      catch { return json(res, { error: 'Ricerca TMDB non disponibile' }, 502) }
+    }
     if (q.get('view') === 'outcomes') {
       const alerts = recordings.list().flatMap(row => {
         const review = row.watchGuide && recordings.review(row)
         return review && !review.covered ? [{ id: `guide:${row.id}:${review.s}:${review.e}` }] : []
       })
-      return json(res, [...alerts, ...recordings.outcomes()], 200, 'no-store')
+      return json(res, [...recordings.movies.reviewAlerts(), ...alerts, ...recordings.outcomes()], 200, 'no-store')
     }
     const rows = await recordings.visible(recordings.list(), req.headers.host, req.socket.remoteAddress)
     return json(res, rows.map(publicRecording).map(row =>
@@ -216,11 +260,14 @@ async function recordingApi(q, res, req) {
   if (!sameOrigin(req)) {
     return json(res, { error: 'Richiesta da un’altra origine' }, 403)
   }
+  if (q.get('action') === 'movie') return movieWishApi(q, res, req.method)
   if (req.method === 'DELETE') {
     if (q.get('action') === 'series') {
       return recordings.unfollow(q.get('id') || '') ? json(res, { ok: true }) : json(res, { error: 'Serie non seguita' }, 404)
     }
-    return recordings.remove(q.get('id') || '') ? json(res, { ok: true }) : json(res, { error: 'Registrazione non annullabile' }, 409)
+    if (!recordings.remove(q.get('id') || '')) return json(res, { error: 'Registrazione non annullabile' }, 409)
+    recordings.movies.sync()
+    return json(res, { ok: true })
   }
   if (req.method === 'POST' && q.get('action') === 'stop') {
     return recordings.finish(q.get('id') || '') ? json(res, { ok: true }, 202) :
@@ -417,6 +464,7 @@ function reloadGuide(refreshStreams = false) {
     if (refreshStreams || !store.streams.size) await loadStreams()
     if (!shuttingDown && recordings) {
       try { recordings.syncSeries() } catch (err) { console.warn('Prenotazione serie:', err.message) }
+      try { recordings.movies.sync() } catch (err) { console.warn('Film da registrare:', err.message) }
     }
     return updated
   })

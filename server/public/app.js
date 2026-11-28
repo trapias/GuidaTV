@@ -206,7 +206,7 @@ function openSetup() {
     test.disabled = true
     if (method === 'POST') status.textContent = 'Prova di scrittura in corso…'
     try {
-      const { guide, recording, nas, freeBytes, player, playerConfigured, channels } = await api('setup', { method })
+      const { guide, recording, nas, freeBytes, player, playerConfigured, telegram, channels } = await api('setup', { method })
       const date = time => new Date(time).toLocaleString('it-IT')
       const rows = [
         ['Guida TV', guide.loadedAt
@@ -217,6 +217,7 @@ function openSetup() {
           ? `${nas.ok ? 'Riuscita' : 'Fallita: controlla condivisione, credenziali e permessi'} · ${date(nas.at)}` : 'Da verificare'],
         ['Spazio locale', freeBytes == null ? 'Non disponibile' : `${(freeBytes / 2 ** 30).toLocaleString('it-IT', { maximumFractionDigits: 1 })} GiB liberi`],
         ['Player nel browser', player ? 'Attivo, con password' : playerConfigured ? 'Controlla il file browser.password' : 'Disattivato'],
+        ['Notifiche Telegram', telegram ? 'Configurate' : 'Disattivate'],
       ]
       const names = channels.sort((a, b) => (a.lcn || Infinity) - (b.lcn || Infinity) || a.name.localeCompare(b.name, 'it'))
         .map(ch => ch.lcn ? `${ch.lcn} ${ch.name}` : ch.name)
@@ -874,12 +875,24 @@ let badgeRequest
 function refreshRecordingBadge() {
   badgeRequest ||= api('recordings?view=outcomes').then(outcomes => {
     const ids = outcomes.map(row => row.id)
-    if (recordingDialogOpen) store.set('recordingOutcomes', ids)
     const seen = new Set(store.get('recordingOutcomes', []))
+    const moviePaneOpen = Boolean($('#movie-wish-list'))
+    if (recordingDialogOpen) {
+      for (const row of outcomes) {
+        if (row.kind !== 'movie-review' || moviePaneOpen) seen.add(row.id)
+      }
+      store.set('recordingOutcomes', ids.filter(id => seen.has(id)))
+    }
     const count = ids.filter(id => !seen.has(id)).length
     const button = $('#recordings')
     button.textContent = count ? `Registrazioni (${count})` : 'Registrazioni'
     button.setAttribute('aria-label', count ? `Registrazioni, ${count} nuovi avvisi` : 'Registrazioni')
+    const movies = $('#movie-wishes')
+    if (movies) {
+      const reviews = outcomes.filter(row => row.kind === 'movie-review').length
+      movies.textContent = reviews ? `Film da registrare (${reviews})` : 'Film da registrare'
+      movies.setAttribute('aria-label', reviews ? `Film da registrare, ${reviews} da confermare` : 'Film da registrare')
+    }
   }).catch(() => {}).finally(() => { badgeRequest = null })
 }
 function openRecordings() {
@@ -981,7 +994,7 @@ function openRecordings() {
       if (state.epgRefreshEnabled && job.kind === 'guide') {
         secondary.push(action(job, job.watchGuide ? 'Disattiva ricontrollo' : 'Ricontrolla guida', watchRecording))
       }
-      secondary.push(action(job, job.seriesId ? 'Salta puntata' : 'Annulla', cancelRecording))
+      secondary.push(action(job, job.seriesId ? 'Salta puntata' : job.movieWishId ? 'Salta passaggio' : 'Annulla', cancelRecording))
     }
     if (job.status === 'failed') primary = action(job, 'Rimuovi', cancelRecording)
     if (job.status === 'recording' && job.stoppedAt == null) {
@@ -996,6 +1009,7 @@ function openRecordings() {
         h('div', { class: 'rn' }, job.title),
         h('div', { class: 'rc' }, `${job.channelName} · ${fmtDay(job.start)} · ${fmt(job.start)}–${fmt(job.end)}`),
         h('div', { class: 'rc' }, recordingStatus(job)),
+        job.movieWishId && h('div', { class: 'rc' }, 'Da Film da registrare'),
         h('div', { class: 'rc' }, recordingTime(job)),
         h('div', { class: 'rc' }, recordingMetrics(job)),
         job.status === 'scheduled' && Boolean(job.watchGuide) && h('div', { class: 'rc' }, job.guideCheckedAt
@@ -1052,6 +1066,10 @@ function openRecordings() {
   const close = h('button', { class: 'btn', autofocus: true, onclick: () => sheet.close() }, 'Chiudi')
   const guideRefresh = state.epgRefreshEnabled && guideRefreshControl(() => Promise.resolve(pending).then(load))
   const tools = h('div', { class: 'recording-tools' },
+    h('button', { id: 'movie-wishes', class: 'btn', onclick: e => {
+      pane('Film da registrare', e.currentTarget, movieWishPanel)
+      refreshRecordingBadge()
+    } }, 'Film da registrare'),
     h('button', { class: 'btn', onclick: e => pane('Registra per orario', e.currentTarget, onCancel =>
       manualRecordingForm({ onCancel, onSaved: saved(onCancel) })) }, 'Registra per orario'),
     h('button', { class: 'btn', onclick: e => openSeries(e.currentTarget) }, 'Serie seguite'), guideRefresh)
@@ -1070,6 +1088,128 @@ sheet.addEventListener('close', () => {
   recordingDialogOpen = false
   clearInterval(recordingTimer)
 })
+
+const movieWishStatus = {
+  searching: 'In attesa del palinsesto', review: 'Da confermare', scheduled: 'Programmata',
+  recording: 'In registrazione', waiting: 'In attesa di trasferimento', saved: 'Salvata sul NAS',
+}
+const filmTitle = film => film.year ? `${film.title} (${film.year})` : film.title
+
+function movieWishPanel(onBack) {
+  const list = h('div', { id: 'movie-wish-list', class: 'results' }, 'Caricamento…')
+  const addPanel = h('details', { class: 'movie-wish-box' }, h('summary', {}, 'Aggiungi un film'))
+  const feedback = h('div', { class: 'meta', role: 'status' })
+  const titleOnly = h('input', { type: 'checkbox' })
+  const actions = h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: onBack }, 'Indietro'))
+  let loading
+  async function mutate(button, params, method, done) {
+    button.disabled = true
+    feedback.textContent = ''
+    try {
+      await api(`recordings?${new URLSearchParams({ action: 'movie', ...params })}`, { method })
+      done?.()
+      await loading
+      await load()
+      refreshRecordingBadge()
+    } catch (error) {
+      feedback.textContent = error.message
+      await loading
+      await load()
+    } finally { button.disabled = false }
+  }
+  function wishRow(wish) {
+    const remove = h('button', { class: 'btn', onclick: () => {
+      mutate(remove, { id: wish.id }, 'DELETE', () => {
+        feedback.textContent = wish.status === 'scheduled' ? 'Il film è stato rimosso dalla lista. La prenotazione resta in coda.' : 'Film rimosso dalla lista.'
+      })
+    } }, 'Rimuovi')
+    return h('article', { class: 'recording-form' },
+      h('div', {},
+        h('strong', {}, filmTitle(wish)),
+        h('div', { class: 'meta' }, movieWishStatus[wish.status],
+          wish.start && ` · ${wish.channelName} · ${fmtDay(wish.start)} alle ${fmt(wish.start)}`),
+        wish.lastAttempt && h('div', { class: 'meta' }, wish.lastAttempt === 'partial'
+          ? 'Ultima registrazione parziale' : 'Ultima registrazione non riuscita')),
+      h('div', { class: 'acts' }, movieLink(wish.title, wish.year, wish.tmdbId), remove),
+      wish.candidates.map(candidate => {
+        const confirm = h('button', { class: 'btn pri', disabled: candidate.conflict, onclick: () => {
+          mutate(confirm, { id: wish.id, c: candidate.channel, s: candidate.s, e: candidate.e }, 'POST',
+            () => { feedback.textContent = 'Prenotazione salvata' })
+        } }, 'Conferma registrazione')
+        return h('details', { class: 'movie-wish-box' },
+          h('summary', {}, `${candidate.name} · ${fmtDay(candidate.s)} · ${fmt(candidate.s)}–${fmt(candidate.e)}`,
+            candidate.conflict && ' · Conflitto'),
+          h('p', {}, filmTitle(candidate)), candidate.description && h('p', { class: 'meta' }, candidate.description),
+          candidate.conflict && h('p', { class: 'meta' }, 'Il limite delle registrazioni simultanee è già raggiunto.'), confirm)
+      }))
+  }
+  function addMovie(button, params, done) {
+    return mutate(button, { ...params, titleOnly: Number(titleOnly.checked) }, 'POST', () => {
+      done()
+      titleOnly.checked = false
+      addPanel.open = false
+      feedback.textContent = 'Film aggiunto alla lista'
+    })
+  }
+  function searchTmdb() {
+    const query = h('input', { type: 'search', required: true, minlength: '2', maxlength: '200' })
+    const submit = h('button', { class: 'btn', type: 'submit' }, 'Cerca su TMDB')
+    const results = h('div', { class: 'results' })
+    const form = h('form', { class: 'recording-form', onsubmit: async event => {
+      event.preventDefault()
+      submit.disabled = true
+      results.textContent = 'Ricerca…'
+      try {
+        const films = await api(`recordings?view=tmdb&q=${encodeURIComponent(query.value.trim())}`)
+        const rows = films.map(film => {
+          const add = h('button', { class: 'btn', type: 'button', onclick: () => addMovie(add, { tmdb: film.id }, () => {
+            form.reset()
+            results.replaceChildren()
+          }) }, 'Registra quando passa in TV')
+          return h('div', { class: 'movie-wish-heading' },
+            film.poster && h('img', { class: 'movie-wish-poster', src: film.poster, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
+            h('div', { class: 'movie-wish-result' }, h('strong', {}, filmTitle(film)),
+              film.original && film.original !== film.title && h('div', { class: 'meta' }, film.original),
+              h('div', { class: 'movie-wish-actions' }, movieLink(film.title, film.year, film.id), add)))
+        })
+        results.replaceChildren(...(rows.length ? rows : ['Nessun film trovato su TMDB.']))
+      } catch (error) { results.textContent = error.message } finally { submit.disabled = false }
+    } }, h('label', { class: 'frow' }, 'Titolo da cercare su TMDB', query), h('div', { class: 'acts' }, submit), results,
+    h('div', { class: 'tmdb-credit', 'aria-label': 'Crediti TMDB' },
+      h('a', { href: 'https://www.themoviedb.org/', target: '_blank', rel: 'noopener noreferrer' },
+        h('img', {
+          src: 'https://www.themoviedb.org/assets/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg',
+          alt: 'TMDB', loading: 'lazy', referrerpolicy: 'no-referrer',
+        })),
+      h('small', { lang: 'en' }, 'This product uses the TMDB API but is not endorsed or certified by TMDB.')))
+    return form
+  }
+  function addOptions(tmdb) {
+    const title = h('input', { type: 'text', required: true, maxlength: '200' })
+    const year = h('input', { type: 'number', min: '1800', max: '2199', step: '1' })
+    const submit = h('button', { class: 'btn pri', type: 'submit' }, 'Registra quando passa in TV')
+    const manual = h('form', { class: 'recording-form', onsubmit: event => {
+      event.preventDefault()
+      addMovie(submit, { title: title.value.trim(), year: year.value }, () => manual.reset())
+    } }, h('label', { class: 'frow' }, 'Titolo', title), h('label', { class: 'frow' }, 'Anno di uscita (facoltativo)', year),
+    h('div', { class: 'acts' }, submit))
+    return [h('label', { class: 'movie-wish-check' }, titleOnly, 'Registra anche se coincide solo il titolo esatto'),
+      tmdb ? searchTmdb() : h('p', { class: 'meta' }, 'Per cercare su TMDB, configura TMDB_API_KEY.'),
+      h('details', { class: 'movie-wish-box', open: !tmdb }, h('summary', {}, 'Inserisci a mano'), manual)]
+  }
+  function load() {
+    return loading ||= api('recordings?view=movies').then(({ movies, tmdb }) => {
+      if (addPanel.childElementCount === 1) {
+        addPanel.append(...addOptions(tmdb))
+        addPanel.open = movies.length === 0
+      }
+      list.replaceChildren(...(movies.length ? movies.map(wishRow) : [h('p', { class: 'meta' }, 'La lista è vuota.')]))
+    }).catch(error => { list.textContent = error.message }).finally(() => { loading = null })
+  }
+  actions.prepend(h('button', { class: 'btn', onclick: load }, 'Aggiorna lista'))
+  load()
+  return [addPanel, feedback, list, actions]
+}
 
 function recordingForm({
   programme, margins, params, method = 'POST', label = 'Programma registrazione', confirmLabel = 'Programma comunque',
@@ -1176,9 +1316,12 @@ function bookingForm({ controls, fields, values, method, label, confirmLabel, on
 }
 
 // ---------- dettaglio ----------
-// Link a The Movie Database: compare solo se il server trova un film con lo stesso titolo.
-function movieLink(title, year, className = 'btn') {
-  const link = h('a', { class: className, href: '#', target: '_blank', rel: 'noopener noreferrer', hidden: true }, 'The Movie Database ↗')
+function movieLink(title, year, tmdbId) {
+  const url = Number.isSafeInteger(tmdbId) && tmdbId > 0 ? `https://www.themoviedb.org/movie/${tmdbId}` : null
+  const link = h('a', { class: 'btn', href: url || '#', target: '_blank', rel: 'noopener noreferrer',
+    'aria-label': 'Apri la scheda su TMDB', hidden: !url,
+  }, 'TMDB')
+  if (url) return link
   api(`movie-link?${new URLSearchParams({ title, ...(year && { year }) })}`).then(({ url }) => {
     if (!url) return
     link.href = url
