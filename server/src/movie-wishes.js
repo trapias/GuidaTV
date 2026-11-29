@@ -168,7 +168,8 @@ export class MovieWishes {
       if (!airing) return []
       return [{
         id: `movie-review:${wish.id}:${airing.channel}:${airing.s}`, kind: 'movie-review',
-        title: wish.title, year: wish.year, channelName: airing.name, start: airing.s,
+        title: wish.title, year: wish.year, channelName: airing.name, start: airing.s, end: airing.e,
+        action: { kind: 'movie', id: wish.id, channel: airing.channel, start: airing.s, end: airing.e },
       }]
     })
   }
@@ -183,6 +184,16 @@ export class MovieWishes {
       return { conflict: true }
     }
     return this.book(wish, candidate)
+  }
+
+  decline(id, channel, start, end, now = Date.now()) {
+    const wish = this.wishes().find(entry => entry.id === id)
+    if (!wish) return false
+    const { candidates } = this.state(wish, this.airings([wish], now))
+    if (!candidates.some(airing => airing.channel === channel && airing.programme.s === start && airing.programme.e === end)) return false
+    this.skip(id, channel, start)
+    this.sync(now)
+    return true
   }
 
   replaced(job) {

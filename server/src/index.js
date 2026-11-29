@@ -8,7 +8,7 @@ import { Store } from './store.js'
 import { loadLcn } from './lcn.js'
 import { loadPlaylist, matchStreams, singleM3u } from './streams.js'
 import { streamInputArgs } from './ffmpeg.js'
-import { Recordings } from './recordings.js'
+import { archivedName, Recordings } from './recordings.js'
 import { playerSession, recordingMedia } from './recording-player.js'
 import { SmbArchive } from './smb.js'
 import { resolveTv8 } from './tv8.js'
@@ -16,6 +16,7 @@ import { raiChannels, resolveRai } from './rai.js'
 import { createTmdb } from './tmdb.js'
 import { createPrimeVideo } from './prime-video.js'
 import { telegramConfig } from './telegram.js'
+import { createJellyfin } from './jellyfin.js'
 
 const PORT = Number(process.env.PORT || 8080)
 const EPG_URL = process.env.EPG_URL || 'http://epg:3000/guide.xml'
@@ -24,6 +25,10 @@ const DATA_DIR = process.env.DATA_DIR || '/data'
 const REFRESH_MIN = Number(process.env.REFRESH_MIN || 20)
 const tmdb = createTmdb({ credential: (process.env.TMDB_API_KEY || '').trim(), cacheFile: join(DATA_DIR, 'tmdb.json') })
 const primeVideo = createPrimeVideo()
+const jellyfin = createJellyfin({
+  url: process.env.JELLYFIN_URL, apiUrl: process.env.JELLYFIN_API_URL, apiKey: process.env.JELLYFIN_API_KEY,
+  tvPath: process.env.JELLYFIN_TV_PATH, moviePath: process.env.JELLYFIN_MOVIE_PATH, libraryId: process.env.JELLYFIN_LIBRARY_ID,
+})
 const PUBLIC_DIR = process.env.PUBLIC_DIR || fileURLToPath(new URL('../public', import.meta.url))
 
 const STREAMS_SOURCE = process.env.STREAMS_M3U || '' // URL o file; default /data/streams.m3u
@@ -56,8 +61,9 @@ const recordings = recordingShare && new Recordings({
   limit: /^[1-8]$/.test(process.env.RECORDINGS_MAX_CONCURRENT) ? Number(process.env.RECORDINGS_MAX_CONCURRENT) : 2,
   sources: recordingSources,
   videoStationMetadata: process.env.RECORDINGS_VSMETA === '1',
+  autoGuide: process.env.RECORDINGS_AUTO_GUIDE !== '0',
   telegram: telegramConfig({ token: process.env.TELEGRAM_BOT_TOKEN, chatId: process.env.TELEGRAM_CHAT_ID,
-    threadId: process.env.TELEGRAM_THREAD_ID }),
+    threadId: process.env.TELEGRAM_THREAD_ID, replyUserId: process.env.TELEGRAM_REPLY_USER_ID }),
 })
 let playback
 if (recordings && process.env.RECORDINGS_BROWSER === '1') {
@@ -142,7 +148,8 @@ async function setupApi(req, res) {
     guide: { ok: ok && !lastError, loadedAt, channels: guideChannels, refreshEnabled: Boolean(EPG_REFRESH_URL) },
     recording: Boolean(recordings), nas: nasCheckResult ?? null, freeBytes: disk ? disk.bavail * disk.bsize : null,
     player: Boolean(playback), playerConfigured: process.env.RECORDINGS_BROWSER === '1',
-    telegram: Boolean(recordings?.telegram), channels,
+    telegram: Boolean(recordings?.telegram), telegramReplies: Boolean(recordings?.telegram?.replyUserId),
+    jellyfin: Boolean(jellyfin), channels,
   }, 200, 'no-store')
 }
 
@@ -246,15 +253,15 @@ async function recordingApi(q, res, req) {
       catch { return json(res, { error: 'Ricerca TMDB non disponibile' }, 502) }
     }
     if (q.get('view') === 'outcomes') {
-      const alerts = recordings.list().flatMap(row => {
-        const review = row.watchGuide && recordings.review(row)
-        return review && !review.covered ? [{ id: `guide:${row.id}:${review.s}:${review.e}` }] : []
-      })
-      return json(res, [...recordings.movies.reviewAlerts(), ...alerts, ...recordings.outcomes()], 200, 'no-store')
+      return json(res, [...recordings.reviewAlerts(), ...recordings.outcomes()].map(({ id, kind }) => ({ id, kind })), 200, 'no-store')
     }
-    const rows = await recordings.visible(recordings.list(), req.headers.host, req.socket.remoteAddress)
-    return json(res, rows.map(publicRecording).map(row =>
-      row.status === 'scheduled' ? { ...row, guideChange: recordings.review(row) } : row), 200, 'no-store')
+    const visible = await recordings.visible(recordings.list(), req.headers.host, req.socket.remoteAddress)
+    const rows = jellyfin ? await jellyfin.links(visible, archivedName) : visible
+    return json(res, rows.map(publicRecording).map(row => {
+      if (row.status !== 'scheduled') return row
+      const guideChanges = recordings.guideReviews(row).map(({ programme: { s, e }, covered }) => ({ s, e, covered }))
+      return { ...row, guideChanges, guideChange: guideChanges.length === 1 ? guideChanges[0] : null }
+    }), 200, 'no-store')
   }
   if (!['POST', 'PATCH', 'DELETE'].includes(req.method)) return json(res, { error: 'Metodo non consentito' }, 405)
   if (!sameOrigin(req)) {
@@ -319,11 +326,13 @@ async function recordingApi(q, res, req) {
   } else if (scheduled) {
     programme = { s: scheduled.start, e: scheduled.end, t: scheduled.title }
     if (q.has('guideStart') || q.has('guideEnd')) {
-      const candidate = recordings.change(scheduled, now)
-      if (!candidate || candidate.s !== num(q.get('guideStart'), NaN) || candidate.e !== num(q.get('guideEnd'), NaN)) {
+      const start = num(q.get('guideStart'), NaN)
+      const end = num(q.get('guideEnd'), NaN)
+      const candidate = recordings.guideReviews(scheduled, now).find(({ programme: { s, e } }) => s === start && e === end)
+      if (!candidate) {
         return json(res, { error: 'La proposta del palinsesto è cambiata. Riapri Registrazioni per aggiornarla' }, 409)
       }
-      programme = { ...programme, ...candidate }
+      programme = { ...programme, s: start, e: end }
       moving = true
     }
   } else {
@@ -463,6 +472,7 @@ function reloadGuide(refreshStreams = false) {
     const updated = await store.refresh()
     if (refreshStreams || !store.streams.size) await loadStreams()
     if (!shuttingDown && recordings) {
+      try { recordings.syncGuideMoves() } catch (err) { console.warn('Orari delle registrazioni:', err.message) }
       try { recordings.syncSeries() } catch (err) { console.warn('Prenotazione serie:', err.message) }
       try { recordings.movies.sync() } catch (err) { console.warn('Film da registrare:', err.message) }
     }

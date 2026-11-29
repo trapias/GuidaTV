@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Recordings } from '../src/recordings.js'
@@ -106,6 +106,38 @@ test('l’elenco verifica il NAS, riconosce i file parziali e usa l’host adatt
     assert.equal(offline[1].playUrl, null)
   } finally {
     await queue.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('SMB verifica e pubblica un MP4 già trasferito di oltre 4 GiB', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'guidatv-large-mp4-'))
+  const archive = new SmbArchive({ share: '//nas.local/Film' })
+  const size = 5_925_782_259
+  const commands = []
+  let published = false
+  archive.command = async command => {
+    commands.push(command)
+    if (command === 'rename "Città.mp4.part" "Città.mp4"') {
+      published = true
+      return { stdout: '' }
+    }
+    const name = /^ls "([^"]+)"$/.exec(command)?.[1]
+    assert.ok(name)
+    if (!published && name === 'Città.mp4') {
+      throw Object.assign(new Error('File assente'), { stdout: 'NT_STATUS_NO_SUCH_FILE', stderr: '' })
+    }
+    return { stdout: `  ${name}                A ${size}  Sun Nov 29 06:40:03 2026\n` }
+  }
+  try {
+    const local = join(directory, 'video.mp4')
+    await writeFile(local, '')
+    await truncate(local, size)
+    await archive.publish(directory, 'video.mp4', 'Città.mp4')
+    assert.deepEqual(commands, [
+      'ls "Città.mp4"', 'ls "Città.mp4.part"', 'rename "Città.mp4.part" "Città.mp4"', 'ls "Città.mp4"',
+    ])
+  } finally {
     await rm(directory, { recursive: true, force: true })
   }
 })
@@ -314,6 +346,51 @@ test('il palinsesto lascia intatti orari manuali e corrispondenze ambigue', asyn
   }
 })
 
+test('aggiorna automaticamente un cambio univoco e fa scegliere gli orari ambigui o in conflitto', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'guidatv-guide-move-'))
+  const now = Date.now()
+  const minute = 60000
+  const original = { t: 'Film', s: now + 60 * minute, e: now + 120 * minute }
+  const shift = (programme, minutes) => ({ ...programme, s: programme.s + minutes * minute, e: programme.e + minutes * minute })
+  const channel = { programmes: [original] }
+  const store = {
+    channels: new Map([['iris', channel]]),
+    streams: new Map([['iris', { url: 'https://example.test/live.m3u8' }]]),
+    programme: (id, start) => store.channels.get(id)?.programmes.find(p => p.s === start),
+  }
+  const queue = new Recordings({ directory, store, before: minute, after: 4 * minute, limit: 1 })
+  try {
+    const job = queue.add('iris', 'Iris', original)
+    const moved = shift(original, 30)
+    channel.programmes = [moved]
+    queue.syncGuideMoves(now)
+    const updated = queue.getById(job.id)
+    assert.equal(updated.start, moved.s)
+    assert.equal(updated.captureFrom, moved.s - minute)
+    assert.equal(updated.captureTo, moved.e + 4 * minute)
+
+    const other = queue.add('other', 'Altro', { t: 'Sport', s: now + 170 * minute, e: now + 200 * minute }, { kind: 'manual' })
+    const later = shift(original, 90)
+    channel.programmes = [original, later]
+    queue.syncGuideMoves(now)
+    assert.equal(queue.getById(job.id).start, moved.s)
+    const [first, second] = queue.reviewAlerts(now)
+    assert.deepEqual(first.action.conflicts, [])
+    assert.deepEqual(second.action.conflicts, [other.id])
+    assert.match(queue.answerReview(first.action, false, now), /mantenuta/)
+    assert.equal(queue.reviewAlerts(now).length, 1)
+    queue.remove(other.id)
+    assert.match(queue.answerReview(second.action, true, now), /conflitti sono cambiati/)
+    const [fresh] = queue.reviewAlerts(now)
+    assert.match(queue.answerReview(fresh.action, true, now), /aggiornata/)
+    assert.equal(queue.getById(job.id).start, later.s)
+    assert.match(queue.answerReview(fresh.action, true, now), /scaduta/)
+  } finally {
+    await queue.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('una sorgente di registrazione può affiancare il sito ufficiale e recuperare più parti dopo il riavvio', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'guidatv-dynamic-'))
   const website = { url: 'https://www.tv8.it/streaming', web: true }
@@ -502,9 +579,9 @@ test('il ricontrollo della guida rispetta la finestra e distingue gli orari cope
     const pending = queue.pendingGuideChecks(now)
     assert.deepEqual(pending.map(row => row.id), [job.id])
     channel.programmes = [{ ...p, s: p.s - 5 * minute }]
-    assert.equal(queue.review(job, now).covered, true)
+    assert.equal(queue.guideReviews(job, now)[0].covered, true)
     channel.programmes = [{ ...p, s: p.s - 15 * minute }]
-    assert.equal(queue.review(job, now).covered, false)
+    assert.equal(queue.guideReviews(job, now)[0].covered, false)
     queue.markGuideChecked(pending, now)
     assert.deepEqual(queue.pendingGuideChecks(now), [])
     assert.equal(queue.getById(job.id).captureFrom, job.captureFrom)

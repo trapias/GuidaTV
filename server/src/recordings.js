@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { readdir, rename, rm, statfs, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { mediaDuration, remuxMp4 } from './ffmpeg.js'
-import { guideChange, titleKey } from './recording-guide.js'
+import { mediaInfo, remuxMp4 } from './ffmpeg.js'
+import { guideCandidates, guideChange, titleKey } from './recording-guide.js'
 import { MovieWishes } from './movie-wishes.js'
 import { TelegramNotifications } from './telegram.js'
 import { captureDynamic, fileSize, runRecording } from './recording-capture.js'
@@ -28,17 +28,20 @@ function archiveName(title, channel, start, id) {
 }
 
 export class Recordings {
-  constructor({ directory, store, archive, movieArchive, before, after, limit = 2, sources = new Map(), videoStationMetadata = false, telegram, log = console }) {
+  constructor({ directory, store, archive, movieArchive, before, after, limit = 2, sources = new Map(),
+    videoStationMetadata = false, autoGuide = true, telegram, log = console }) {
     this.directory = directory
     this.store = store
     this.archive = archive
     this.movieArchive = movieArchive
     this.archiveChecks = new Map()
+    this.videoChecks = new Map()
     this.before = before
     this.after = after
     this.limit = limit
     this.sources = sources
     this.videoStationMetadata = videoStationMetadata
+    this.autoGuide = autoGuide
     this.log = log
     this.active = new Map()
     this.abort = new AbortController()
@@ -63,12 +66,16 @@ export class Recordings {
         ruleId TEXT NOT NULL, start INTEGER NOT NULL, episode TEXT,
         PRIMARY KEY(ruleId, start)
       );
+      CREATE TABLE IF NOT EXISTS guide_skips (
+        jobId TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL,
+        PRIMARY KEY(jobId, start, end)
+      );
     `)
     const columns = this.db.prepare('PRAGMA table_info(recordings)').all().map(column => column.name)
     const additions = {
       stoppedAt: 'INTEGER', uploadAfter: 'INTEGER NOT NULL DEFAULT 0',
       kind: "TEXT NOT NULL DEFAULT 'guide'", subtitle: 'TEXT', episode: 'TEXT', seriesId: 'TEXT',
-      durationMs: 'INTEGER', bytes: 'INTEGER', outcomeAt: 'INTEGER', movieMetadata: 'TEXT',
+      durationMs: 'INTEGER', bytes: 'INTEGER', outcomeAt: 'INTEGER', movieMetadata: 'TEXT', videoQuality: 'TEXT',
       watchGuide: 'INTEGER NOT NULL DEFAULT 0', guideCheckedAt: 'INTEGER', archiveTarget: 'TEXT', movieWishId: 'TEXT',
     }
     for (const [name, type] of Object.entries(additions)) {
@@ -108,6 +115,10 @@ export class Recordings {
 
   async visible(rows, requestHost, remoteAddress) {
     const verifiedRows = await Promise.all(rows.map(async row => {
+      if (row.status === 'recording' && !row.videoQuality) {
+        const videoQuality = await this.currentVideoQuality(row.id)
+        return [videoQuality ? { ...row, videoQuality } : row]
+      }
       if (row.status !== 'saved') return [row]
       const archive = this.archiveFor(row)
       const { files, verified } = await this.verifyArchive(archive)
@@ -130,9 +141,78 @@ export class Recordings {
     return guideChange(row, this.store?.channels?.get(row.channel)?.programmes, now)
   }
 
-  review(row, now = Date.now()) {
-    const change = this.change(row, now)
-    return change && { ...change, covered: change.s >= row.captureFrom && change.e <= row.captureTo }
+  guideReviews(row, now = Date.now()) {
+    const candidates = guideCandidates(row, this.store?.channels?.get(row.channel)?.programmes, now)
+    if (!candidates.length) return []
+    const skipped = this.db.prepare('SELECT 1 FROM guide_skips WHERE jobId = ? AND start = ? AND end = ?')
+    return candidates.filter(({ s, e }) => !skipped.get(row.id, s, e)).map(programme => ({
+      programme, covered: programme.s >= row.captureFrom && programme.e <= row.captureTo,
+      unique: candidates.length === 1,
+    }))
+  }
+
+  // Conserva i margini della singola prenotazione quando cambia il palinsesto.
+  guideMoves(row, now) {
+    if (row.status !== 'scheduled' || row.captureFrom <= now || !this.source(row.channel)) return []
+    const before = row.start - row.captureFrom
+    const after = row.captureTo - row.end
+    let recordedYear
+    try { recordedYear = row.movieMetadata && JSON.parse(row.movieMetadata).year } catch { /* metadati non leggibili */ }
+    const margins = { before, after }
+    return this.guideReviews(row, now).flatMap(({ programme, covered, unique }) => {
+      if (covered || programme.s - before <= now) return []
+      const existing = this.get(row.channel, programme.s)
+      if (existing && existing.id !== row.id) return []
+      if (recordedYear && programme.releaseYear && recordedYear !== programme.releaseYear) return []
+      const certain = unique && (!row.episode || row.episode === programme.episode) &&
+        (!row.subtitle || titleKey(row.subtitle) === titleKey(programme.sub || ''))
+      const conflicts = this.conflicts(programme, margins, { now, excludeId: row.id })
+      return [{ programme, margins, conflicts, certain }]
+    })
+  }
+
+  syncGuideMoves(now = Date.now()) {
+    if (!this.autoGuide || !this.store?.programme || this.store.lastError) return
+    for (const row of this.db.prepare("SELECT * FROM recordings WHERE status = 'scheduled' AND kind = 'guide' ORDER BY captureFrom").all()) {
+      const move = this.guideMoves(row, now)[0]
+      if (move?.certain && !move.conflicts.length) this.move(row, move.programme, move.margins, now)
+    }
+  }
+
+  reviewAlerts(now = Date.now()) {
+    const movies = this.movies.reviewAlerts(now)
+    if (!this.store?.programme || this.store.lastError) return movies
+    return [...movies, ...this.db.prepare("SELECT * FROM recordings WHERE status = 'scheduled' AND kind = 'guide'").all().flatMap(row => this.guideMoves(row, now).map(move => {
+      const { s, e } = move.programme
+      return { id: `guide:${row.id}:${row.start}:${row.end}:${s}:${e}`, kind: 'guide', title: row.title, channelName: row.channelName, start: s,
+        conflictTitles: move.conflicts.map(job => job.title),
+        action: { kind: 'guide', id: row.id, originalStart: row.start, originalEnd: row.end,
+          start: s, end: e, conflicts: move.conflicts.map(job => job.id).sort() },
+      }
+    }))]
+  }
+
+  answerReview(action, accept, now = Date.now()) {
+    if (action.kind === 'movie') {
+      if (!accept) return this.movies.decline(action.id, action.channel, action.start, action.end, now)
+        ? 'Passaggio saltato. Il film resta in lista.' : 'Proposta scaduta o già gestita.'
+      const booked = this.movies.confirm(action.id, action.channel, action.start, action.end, now)
+      return booked?.conflict ? 'Ora c’è un conflitto. La prenotazione resta da confermare.' :
+        booked ? 'Registrazione programmata.' : 'Proposta scaduta o già gestita.'
+    }
+    const row = this.getById(action.id)
+    const move = row && row.start === action.originalStart && row.end === action.originalEnd &&
+      this.guideMoves(row, now).find(({ programme }) => programme.s === action.start && programme.e === action.end)
+    if (!move) return 'Proposta scaduta o già gestita.'
+    if (!accept) {
+      this.db.prepare('INSERT OR IGNORE INTO guide_skips (jobId, start, end) VALUES (?, ?, ?)')
+        .run(action.id, action.start, action.end)
+      return 'Prenotazione mantenuta all’orario originale.'
+    }
+    if (move.conflicts.map(job => job.id).sort().join(',') !== action.conflicts.join(',')) {
+      return 'I conflitti sono cambiati. Ricontrolla la proposta.'
+    }
+    return this.move(row, move.programme, move.margins, now) ? 'Prenotazione aggiornata.' : 'Proposta scaduta o già gestita.'
   }
 
   watchGuide(id, enabled, now = Date.now()) {
@@ -314,11 +394,12 @@ export class Recordings {
   }
 
   update(id, status, error = null, partial = 0) {
+    if (status !== 'recording') this.videoChecks.delete(id)
     const uploadAfter = status === 'waiting' ? Date.now() : 0
     const outcomeAt = status === 'saved' || status === 'failed' ? Date.now() : null
     const query = this.db.prepare(`
       UPDATE recordings SET status = ?, error = ?, partial = ?, uploadAfter = ?, outcomeAt = ? WHERE id = ?
-      RETURNING id, title, channelName, partial, filename, archiveTarget, movieWishId
+      RETURNING id, title, channelName, partial, filename, archiveTarget, movieWishId, videoQuality
     `)
     const finalize = status === 'saved' && (this.telegram || !partial)
     if (finalize) this.db.exec('BEGIN')
@@ -342,9 +423,27 @@ export class Recordings {
   }
 
   async measure(id, path, bytes) {
-    const durationMs = await mediaDuration(path)
-    this.db.prepare('UPDATE recordings SET bytes = ?, durationMs = COALESCE(?, durationMs) WHERE id = ?')
-      .run(bytes, durationMs, id)
+    const { durationMs = null, quality = null } = await mediaInfo(path)
+    this.db.prepare(`
+      UPDATE recordings SET bytes = ?, durationMs = COALESCE(?, durationMs), videoQuality = COALESCE(?, videoQuality) WHERE id = ?
+    `).run(bytes, durationMs, quality, id)
+  }
+
+  currentVideoQuality(id) {
+    const previous = this.videoChecks.get(id)
+    if (previous && Date.now() < previous.until) return previous.result
+    const result = (async () => {
+      const files = await this.captureFiles(id)
+      const latest = files.findLast(file => file.bytes >= 128 * 1024)
+      if (!latest) return null
+      const { quality } = await mediaInfo(latest.path)
+      if (quality && !this.abort.signal.aborted) {
+        this.db.prepare("UPDATE recordings SET videoQuality = ? WHERE id = ? AND status = 'recording'").run(quality, id)
+      }
+      return quality
+    })().catch(() => null)
+    this.videoChecks.set(id, { until: Date.now() + 15000, result })
+    return result
   }
 
   localName(id) { return `${id}.ts` }
@@ -442,7 +541,7 @@ export class Recordings {
       else this.update(row.id, 'scheduled')
     }
     this.timer = setInterval(() => this.tick(), 2000)
-    this.telegram?.start(() => this.movies.reviewAlerts())
+    this.telegram?.start(() => this.reviewAlerts(), (action, accept) => this.answerReview(action, accept))
     this.tick()
   }
 
@@ -585,7 +684,7 @@ export class Recordings {
       }
     }
     const mp4Bytes = await fileSize(mp4)
-    if (row.bytes !== mp4Bytes || row.durationMs == null) await this.measure(row.id, mp4, mp4Bytes)
+    if (row.bytes !== mp4Bytes || row.durationMs == null || row.videoQuality == null) await this.measure(row.id, mp4, mp4Bytes)
 
     let archive, filename
     try {
@@ -594,7 +693,13 @@ export class Recordings {
       filename = archivedName(row)
       const sidecar = await this.prepareMovieSidecar(row)
       await archive.publish(this.directory, localName, filename, this.abort.signal, sidecar)
-    } catch {
+    } catch (error) {
+      if (!this.abort.signal.aborted) {
+        const output = `${error.stderr || ''}\n${error.stdout || ''}`
+        const status = output.match(/\bNT_STATUS_[A-Z0-9_]+\b/)?.[0]
+        const reason = status || error.code || error.signal || error.message
+        this.log.warn('Trasferimento NAS:', row.id, reason)
+      }
       return this.retryUpload(row, 'Trasferimento al NAS non riuscito, nuovo tentativo in attesa')
     }
     // Attendi l'eventuale verifica iniziata prima del trasferimento e invalida il suo risultato.
@@ -623,6 +728,7 @@ export class Recordings {
     this.abort.abort()
     for (const capture of this.active.values()) capture.stop('Registrazione interrotta dal riavvio')
     await Promise.allSettled([this.telegram?.stop(), this.ticking, this.upload, ...[...this.archiveChecks.values()].map(check => check.result),
+      ...[...this.videoChecks.values()].map(check => check.result),
       ...[...this.active.values()].map(capture => capture.done)])
     this.db.close()
   }

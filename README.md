@@ -93,22 +93,27 @@ GuidaTV sceglie la prima messa in onda utilizzabile senza superare il limite del
 
 ### Notifiche Telegram
 
-Il contatore **Registrazioni** segnala anche i film da confermare. Per ricevere gli avvisi con l’app chiusa, puoi attivare Telegram. GuidaTV avvisa quando trova una messa in onda da confermare e dopo il trasferimento di una registrazione sul NAS. Il messaggio indica il nome del file e segnala se la registrazione è parziale.
+Il contatore **Registrazioni** segnala anche i film e i cambi di orario da confermare. Con Telegram puoi ricevere questi avvisi con l’app chiusa. Quando una registrazione arriva sul NAS, il messaggio indica il nome del file, la qualità video rilevata e se la cattura è parziale.
 
-In `.env` imposta `GUIDATV_TELEGRAM_BOT_TOKEN` con il token completo del bot e `GUIDATV_TELEGRAM_CHAT_ID` con l’ID della chat di destinazione. Per un topic di gruppo puoi aggiungere `GUIDATV_TELEGRAM_THREAD_ID`. Puoi usare gli stessi valori di Hermes. GuidaTV usa il bot solo per inviare messaggi e lascia a Hermes la ricezione dei comandi. Per un canale, il bot deve avere il permesso di pubblicare. Applica con `docker compose up -d --no-deps web` e controlla lo stato in **Impostazioni → Verifica configurazione**. [Documentazione Telegram Bot API](https://core.telegram.org/bots/api#sendmessage)
+In `.env` imposta `GUIDATV_TELEGRAM_BOT_TOKEN` con il token completo del bot e `GUIDATV_TELEGRAM_CHAT_ID` con l’ID della chat di destinazione. Per un topic di gruppo puoi aggiungere `GUIDATV_TELEGRAM_THREAD_ID`. Per pubblicare in un canale serve il permesso di pubblicazione. Puoi condividere il bot con Hermes se GuidaTV usa soltanto le notifiche in uscita.
+
+Per confermare da Telegram, aggiungi `GUIDATV_TELEGRAM_REPLY_USER_ID` con l’ID numerico dell’utente autorizzato. In una chat privata coincide con l’ID della chat. Usa una chat privata o un gruppo con ID numerico e riserva la ricezione degli aggiornamenti del bot a GuidaTV. Puoi toccare i pulsanti del messaggio oppure usare **Rispondi** e scrivere **sì** o **no**. Per un film, **no** salta quel passaggio e continua a cercare le repliche. Per un cambio di orario, **no** scarta la proposta e mantiene la prenotazione attuale.
+
+Applica con `docker compose up -d --no-deps web` e controlla lo stato in **Impostazioni → Verifica configurazione**. [Documentazione Telegram Bot API](https://core.telegram.org/bots/api#getupdates)
 
 ### Gestire la coda e i cambi di orario
 
 In **Registrazioni** puoi cercare per titolo o canale anche oltre le prime dieci voci di ogni sezione. Le sezioni **In corso**, **Programmate** e **Salvate** si possono richiudere. Le registrazioni fallite restano in **Da verificare** finché le rimuovi.
 
-- **Aggiorna prenotazione** appare se il nuovo palinsesto propone un orario con una corrispondenza univoca entro tre ore. Puoi rivedere i margini prima di confermare.
+- Quando un aggiornamento della guida trova un nuovo orario univoco entro tre ore e fuori dalla finestra di cattura, GuidaTV sposta la prenotazione futura se può conservare i margini senza superare il limite di catture. Imposta `RECORDINGS_AUTO_GUIDE=0` per scegliere sempre tu.
+- Da **Registrazioni** puoi esaminare gli orari proposti dalla guida e rivedere i margini prima di confermare. Se la proposta supera il limite di catture, GuidaTV mostra le registrazioni coinvolte e chiede conferma.
 - **Ricontrolla guida**, in **Altre azioni**, chiede un aggiornamento della guida tra 90 e 15 minuti prima della cattura. La prenotazione mostra se il nuovo orario è coperto dai margini e il contatore segnala gli orari che escono dalla finestra di cattura.
 - **Annulla**, in **Altre azioni**, rimuove una prenotazione futura.
 - **Altre azioni → +15 min** o **+30 min** estende una cattura in corso. **Ferma e salva** trasferisce al NAS quanto già acquisito. Se interrompi la cattura prima della fine del programma, la registrazione è contrassegnata come parziale.
 
 ### Salvare gli MP4 e archiviare i film
 
-GuidaTV cattura in MPEG-TS nel volume locale e trasferisce al NAS un MP4. Quando il flusso HLS dichiara più risoluzioni, sceglie la più alta con l’audio associato. A parità di risoluzione preferisce il bitrate più alto. Se la variante scelta non parte, prova le tracce predefinite. Audio e video vengono copiati senza ricodifica. Se la copia dell’audio AAC fallisce per un errore del filtro ADTS, GuidaTV ricodifica l’audio e conserva il video originale.
+GuidaTV cattura in MPEG-TS nel volume locale e trasferisce al NAS un MP4. Quando il flusso HLS dichiara più risoluzioni, sceglie la più alta con l’audio associato. A parità di risoluzione preferisce il bitrate più alto. Se la variante scelta non parte, prova le tracce predefinite. Audio e video vengono copiati senza ricodifica. Se la copia dell’audio AAC fallisce per un errore del filtro ADTS, GuidaTV ricodifica l’audio e conserva il video originale. In **Registrazioni** trovi la risoluzione, i fotogrammi al secondo e il codec video rilevati, quando disponibili.
 
 Se il trasferimento fallisce, il file resta in locale e viene ritentato dopo un minuto. In **Registrazioni** trovi il prossimo tentativo, durata e dimensione quando disponibili e un contatore dei nuovi esiti per browser. **Salvate** mostra dieci registrazioni alla volta e si riallinea mentre è aperto se sposti o elimini un file dal NAS. I file sul NAS si conservano finché li gestisci tu.
 
@@ -117,13 +122,15 @@ Per salvare i film in una cartella separata sullo stesso NAS, imposta `GUIDATV_S
 - **The Movie Database**. Le schede dei film, in guida e tra le registrazioni, mostrano il link quando GuidaTV trova lo stesso titolo. Se la guida indica l’anno di uscita, la ricerca ammette un anno di differenza. La ricerca pubblica funziona senza configurazione e i risultati vengono salvati nel volume dati. Per usare l’API ufficiale, accedi al tuo account TMDB, richiedi una chiave e imposta `TMDB_API_KEY` nel file `.env` con la chiave API o il token di lettura. [Impostazioni API di TMDB](https://www.themoviedb.org/settings/api)
 - **Synology Video Station**. Imposta `RECORDINGS_VSMETA=1` per salvare un file `.mp4.vsmeta` accanto al film con i metadati della guida e, quando scaricabile, la copertina JPEG. Indicizza la cartella di destinazione come **Film** in Video Station.
 
-### Riprodurre con VLC o nel browser
+### Riprodurre con VLC, nel browser o in Jellyfin
 
 **Riproduci** usa il player configurato in **Impostazioni**. Su Mac, la playlist M3U usa per impostazione predefinita il volume SMB montato nel Finder sotto `/Volumes`. Puoi indicare un percorso diverso o scegliere **Indirizzo SMB** per aprire il collegamento diretto. Via Tailscale imposta `GUIDATV_SMB_TAILSCALE_HOST` con l’indirizzo Tailscale o il nome MagicDNS del NAS. Il dispositivo deve poter accedere a SMB e VLC può chiedere le credenziali.
 
 Per abilitare **Nel browser**, imposta `RECORDINGS_BROWSER=1` in `.env`. Crea `browser.password` accanto a `smb.credentials` con la password su una sola riga, leggibile dal container. Puoi generarne una con `(umask 077 && openssl rand -hex 24 > ~/.config/guidatv/browser.password)`. Applica con `docker compose up -d --no-deps web` e usa la password nella finestra del player. Per accedere da fuori casa usa HTTPS o la tua rete Tailscale.
 
 Il player web legge l’MP4 dal NAS e salva il punto di visione nel browser. Puoi scegliere **Riprendi** o **Vai all’inizio previsto** per saltare il margine di registrazione. La compatibilità audio e video dipende dai codec supportati dal browser.
+
+**Apri in Jellyfin** compare sulle registrazioni salvate dopo che Jellyfin ha indicizzato il file. In `.env` imposta `GUIDATV_JELLYFIN_URL` con l’indirizzo che apri dal browser e `GUIDATV_JELLYFIN_API_KEY` con una chiave generata nella dashboard di Jellyfin. Imposta `GUIDATV_JELLYFIN_TV_PATH` e/o `GUIDATV_JELLYFIN_MOVIE_PATH` con le cartelle delle registrazioni come le vede Jellyfin, per esempio `/media/film` nel suo container. Se Docker raggiunge Jellyfin a un indirizzo diverso, usa `GUIDATV_JELLYFIN_API_URL`. Puoi limitare la ricerca a una libreria con `GUIDATV_JELLYFIN_LIBRARY_ID`. [Configurare le librerie di Jellyfin](https://jellyfin.org/docs/general/server/libraries/)
 
 ### Registrare da RaiPlay e TV8
 

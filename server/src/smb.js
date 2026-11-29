@@ -7,6 +7,10 @@ import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 
+function directoryEntries(output) {
+  return output.matchAll(/^ {2}(.+?) +([A-Z]*) +(\d+) {2}[^\r\n]+$/gim)
+}
+
 function isTailscale(host) {
   const address = (host || '').replace(/^\[|\]$|^::ffff:|\.$/gi, '').toLowerCase()
   const ipv4 = /^100\.(\d+)\.\d+\.\d+$/.exec(address)
@@ -44,8 +48,8 @@ export class SmbArchive {
       throw new Error('Elenco SMB incompleto')
     }
     const files = new Set()
-    for (const [, name, attributes] of stdout.matchAll(/^ {2}(.+?\.(?:mp4|ts)) +([A-Z]*) +\d+ {2}[^\r\n]+$/gim)) {
-      if (!attributes.toUpperCase().includes('D')) files.add(name.toLowerCase())
+    for (const [, name, attributes] of directoryEntries(stdout)) {
+      if (/\.(?:mp4|ts)$/i.test(name) && !attributes.toUpperCase().includes('D')) files.add(name.toLowerCase())
     }
     return files
   }
@@ -61,10 +65,14 @@ export class SmbArchive {
 
   async fileSize(directory, filename, signal) {
     try {
-      const { stdout } = await this.command(`allinfo "${filename}"`, directory, signal)
-      const size = stdout.match(/^stream: \[::\$DATA\],\s*(\d+) bytes\s*$/m)
-      if (!size) throw new Error('Dimensione del file SMB non disponibile')
-      return Number(size[1])
+      // La dimensione dello stream restituita da allinfo può essere troncata a 32 bit.
+      const { stdout } = await this.command(`ls "${filename}"`, directory, signal)
+      for (const [, name, attributes, bytes] of directoryEntries(stdout)) {
+        const size = Number(bytes)
+        if (name.toLowerCase() === filename.toLowerCase() && !attributes.toUpperCase().includes('D') &&
+            Number.isSafeInteger(size)) return size
+      }
+      throw new Error('Dimensione del file SMB non disponibile')
     } catch (err) {
       if (/NT_STATUS_(?:OBJECT_NAME_NOT_FOUND|NO_SUCH_FILE)/.test(err.stdout + err.stderr)) return null
       throw err

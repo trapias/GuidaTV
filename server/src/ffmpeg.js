@@ -84,11 +84,22 @@ export async function remuxMp4(inputs, output, signal) {
   }
 }
 
-export async function mediaDuration(path) {
+export async function mediaInfo(path) {
   try {
-    const { stdout } = await exec('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
-      '-of', 'default=noprint_wrappers=1:nokey=1', path], { timeout: 5000 })
-    const seconds = Number(stdout.trim())
-    return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null
-  } catch { return null }
+    const { stdout } = await exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'format=duration:stream=width,height,avg_frame_rate,codec_name',
+      '-of', 'json', path], { timeout: 5000 })
+    const { format, streams } = JSON.parse(stdout)
+    const seconds = Number(format?.duration)
+    const video = streams?.[0]
+    const [num, den] = (video?.avg_frame_rate || '').split('/').map(Number)
+    const fps = Math.round(num / den * 100) / 100
+    const codec = { h264: 'H.264', hevc: 'H.265', av1: 'AV1', mpeg2video: 'MPEG-2' }[video?.codec_name] || video?.codec_name
+    const quality = video?.width && video?.height ? [
+      `${video.width}×${video.height}`,
+      Number.isFinite(fps) && fps > 0 ? `${fps} fps` : '',
+      codec,
+    ].filter(Boolean).join(' · ') : null
+    return { durationMs: Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null, quality }
+  } catch { return {} }
 }

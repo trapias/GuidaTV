@@ -206,7 +206,7 @@ function openSetup() {
     test.disabled = true
     if (method === 'POST') status.textContent = 'Prova di scrittura in corso…'
     try {
-      const { guide, recording, nas, freeBytes, player, playerConfigured, telegram, channels } = await api('setup', { method })
+      const { guide, recording, nas, freeBytes, player, playerConfigured, telegram, telegramReplies, jellyfin, channels } = await api('setup', { method })
       const date = time => new Date(time).toLocaleString('it-IT')
       const rows = [
         ['Guida TV', guide.loadedAt
@@ -217,7 +217,8 @@ function openSetup() {
           ? `${nas.ok ? 'Riuscita' : 'Fallita: controlla condivisione, credenziali e permessi'} · ${date(nas.at)}` : 'Da verificare'],
         ['Spazio locale', freeBytes == null ? 'Non disponibile' : `${(freeBytes / 2 ** 30).toLocaleString('it-IT', { maximumFractionDigits: 1 })} GiB liberi`],
         ['Player nel browser', player ? 'Attivo, con password' : playerConfigured ? 'Controlla il file browser.password' : 'Disattivato'],
-        ['Notifiche Telegram', telegram ? 'Configurate' : 'Disattivate'],
+        ['Notifiche Telegram', telegramReplies ? 'Configurate, risposte abilitate' : telegram ? 'Configurate' : 'Disattivate'],
+        ['Jellyfin', jellyfin ? 'Configurato' : 'Disattivato'],
       ]
       const names = channels.sort((a, b) => (a.lcn || Infinity) - (b.lcn || Infinity) || a.name.localeCompare(b.name, 'it'))
         .map(ch => ch.lcn ? `${ch.lcn} ${ch.name}` : ch.name)
@@ -940,11 +941,11 @@ function openRecordings() {
     await pending
     await load()
   }
-  function edit(job, source, useGuide = false) {
-    const programme = useGuide ? job.guideChange : { s: job.start, e: job.end }
+  function edit(job, source, guideChange) {
+    const programme = guideChange || { s: job.start, e: job.end }
     const params = { id: job.id }
-    if (useGuide) Object.assign(params, { guideStart: programme.s, guideEnd: programme.e })
-    pane(useGuide ? 'Aggiorna dal palinsesto' : 'Modifica registrazione', source, onCancel => [
+    if (guideChange) Object.assign(params, { guideStart: programme.s, guideEnd: programme.e })
+    pane(guideChange ? 'Aggiorna dal palinsesto' : 'Modifica registrazione', source, onCancel => [
       h('p', {}, job.title),
       job.kind === 'manual' ? manualRecordingForm({ job, onCancel, onSaved: saved(onCancel) }) : recordingForm({
       programme,
@@ -982,13 +983,18 @@ function openRecordings() {
     const external = recordingPlay(job, report)
     const browser = recordingBrowserButton(job, source => pane(job.title, source, onBack => recordingPlayerView(job, onBack)))
     let primary = browser || external
+    const jellyfin = job.jellyfinUrl && h('a', {
+      class: 'btn', href: job.jellyfinUrl, target: '_blank', rel: 'noopener noreferrer',
+    }, 'Apri in Jellyfin')
     const secondary = []
     if (browser && external) secondary.push(external)
+    const changes = job.guideChanges || (job.guideChange ? [job.guideChange] : [])
     if (job.status === 'scheduled') {
       primary = h('button', { class: 'btn', onclick: e => edit(job, e.currentTarget) }, 'Modifica')
-      if (job.guideChange) {
-        const update = h('button', { class: 'btn', onclick: e => edit(job, e.currentTarget, true) }, 'Aggiorna prenotazione')
-        if (job.guideChange.covered) secondary.push(update)
+      for (const change of changes) {
+        const label = changes.length > 1 ? `Sposta alle ${fmt(change.s)}` : 'Aggiorna prenotazione'
+        const update = h('button', { class: 'btn', onclick: e => edit(job, e.currentTarget, change) }, label)
+        if (change.covered || changes.length > 1) secondary.push(update)
         else { secondary.push(primary); primary = update }
       }
       if (state.epgRefreshEnabled && job.kind === 'guide') {
@@ -1012,12 +1018,14 @@ function openRecordings() {
         job.movieWishId && h('div', { class: 'rc' }, 'Da Film da registrare'),
         h('div', { class: 'rc' }, recordingTime(job)),
         h('div', { class: 'rc' }, recordingMetrics(job)),
+        job.videoQuality && h('div', { class: 'rc' }, job.videoQuality),
         job.status === 'scheduled' && Boolean(job.watchGuide) && h('div', { class: 'rc' }, job.guideCheckedAt
           ? `Guida ricontrollata il ${fmtDay(job.guideCheckedAt)} alle ${fmt(job.guideCheckedAt)}`
           : 'Ricontrollo della guida prima della cattura'),
-        job.guideChange && h('div', { class: 'rc' },
-          `Nuovo orario in guida ${captureWindow(job.guideChange.s, job.guideChange.e, job.start)} · ${job.guideChange.covered ? 'Coperto dalla cattura' : 'Fuori dalla finestra di cattura'}`)),
-      (primary || menu || job.movie) && h('div', { class: 'recording-actions' }, job.movie && movieLink(job.movie.title, job.movie.year), primary, menu))
+        changes.map(change => h('div', { class: 'rc' },
+          `Nuovo orario in guida ${captureWindow(change.s, change.e, job.start)} · ${change.covered ? 'Coperto dalla cattura' : 'Fuori dalla finestra di cattura'}`))),
+      (primary || menu || job.movie || jellyfin) && h('div', { class: 'recording-actions' },
+        job.movie && movieLink(job.movie.title, job.movie.year), jellyfin, primary, menu))
   }
   function draw() {
     const query = search.value.trim().toLowerCase()

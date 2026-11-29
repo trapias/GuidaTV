@@ -57,6 +57,47 @@ test('rispetta il tempo di ritentativo, scarta gli avvisi superati e invia una v
   } finally { db.close() }
 })
 
+test('accetta pulsanti e risposte alla proposta soltanto dall’utente e dal topic configurati', async () => {
+  const db = new DatabaseSync(':memory:')
+  const requests = []
+  const telegram = new TelegramNotifications(db, {
+    ...destination, replyUserId: '321', fetchImpl: async (url, request) => {
+      requests.push({ method: url.split('/').at(-1), ...JSON.parse(request.body) })
+      return Response.json({ ok: true, result: { message_id: requests.length } })
+    },
+  })
+  try {
+    const action = { kind: 'movie', id: 'abc', channel: 'rete4', start: review.start, end: review.start + 3600000 }
+    telegram.syncReviews([{ ...review, action }])
+    await telegram.flush()
+    const firstMessage = requests[0]
+    const [[, skip]] = firstMessage.reply_markup.inline_keyboard
+    const replies = []
+    const answer = (payload, accepted) => { replies.push({ payload, accepted }); return 'Ricevuto' }
+    const message = {
+      chat: { id: Number(destination.chatId) }, from: { id: 321 }, message_thread_id: destination.thread,
+      reply_to_message: { message_id: 1 }, text: 'Sì!',
+    }
+    await telegram.handleUpdate({ message: { ...message, from: { id: 322 } } }, answer)
+    await telegram.handleUpdate({ message: { ...message, message_thread_id: 43 } }, answer)
+    await telegram.handleUpdate({ message: { ...message, reply_to_message: null } }, answer)
+    assert.deepEqual(replies, [])
+    await telegram.handleUpdate({ message }, answer)
+    await telegram.handleUpdate({ message }, answer)
+    assert.deepEqual(replies, [{ payload: action, accepted: true }])
+    const last = { ...review, id: 'next', action: { ...action, id: 'def' } }
+    telegram.syncReviews([last])
+    await telegram.flush()
+    const [, lastSkip] = requests.at(-1).reply_markup.inline_keyboard[0]
+    assert.notEqual(lastSkip.callback_data, skip.callback_data)
+    await telegram.handleUpdate({ callback_query: { id: '1', from: message.from, message, data: lastSkip.callback_data } }, answer)
+    assert.deepEqual(replies.at(-1), { payload: last.action, accepted: false })
+  } finally {
+    await telegram.stop()
+    db.close()
+  }
+})
+
 test('la conferma del NAS entra in coda solo dopo il trasferimento riuscito', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'guidatv-telegram-'))
   let offline = true
@@ -75,7 +116,8 @@ test('la conferma del NAS entra in coda solo dopo il trasferimento riuscito', as
     await writeFile(join(directory, `${job.id}.mp4`), 'test')
     queue.update(job.id, 'waiting', 'Cattura incompleta', 1)
     // Registra la misura nel DB per isolare il test del trasferimento da FFprobe.
-    queue.db.prepare('UPDATE recordings SET bytes = 4, durationMs = 1000 WHERE id = ?').run(job.id)
+    queue.db.prepare('UPDATE recordings SET bytes = 4, durationMs = 1000, videoQuality = ? WHERE id = ?')
+      .run('1920×1080 · 50 fps · H.264', job.id)
     await queue.publish(queue.getById(job.id))
     await queue.telegram.flush()
     assert.deepEqual(messages, [])
@@ -85,6 +127,7 @@ test('la conferma del NAS entra in coda solo dopo il trasferimento riuscito', as
     assert.equal(queue.getById(job.id).status, 'saved')
     assert.equal(messages.length, 1)
     assert.match(messages[0].text, /Registrazione parziale salvata sul NAS/)
+    assert.match(messages[0].text, /1920×1080 · 50 fps · H\.264/)
     assert.match(messages[0].text, / - parziale\.mp4$/)
   } finally {
     await queue.stop()
