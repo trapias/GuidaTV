@@ -1,4 +1,4 @@
-import { mountFilms } from './ConfigurationPage?name=guidatvfilmsjs&v=1.1.3';
+import { mountFilms, tmdbLink } from './ConfigurationPage?name=guidatvfilmsjs&v=1.1.4';
 
 const mounted = new WeakSet();
 const channels = new WeakMap();
@@ -91,13 +91,9 @@ function addDialogTmdb() {
         if (!title || !fields || !genres.split('/').some(genre => /^(?:film(?: tv)?|movie)$/i.test(genre.trim())) ||
             dialog.querySelector('[data-guida-tv-tmdb]')) continue;
 
-        const link = document.createElement('a');
+        const link = tmdbLink(title);
         link.className = 'button-link';
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
         link.dataset.guidaTvTmdb = '';
-        link.textContent = 'TMDB';
-        link.href = `https://www.themoviedb.org/search/movie?query=${encodeURIComponent(title)}`;
         fields.before(link);
         const apiClient = window.ApiClient;
         if (apiClient) {

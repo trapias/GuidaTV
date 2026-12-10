@@ -160,7 +160,7 @@ In **TV in diretta → Programmazione** trovi le prenotazioni della coda di Guid
 Per abilitare i comandi nella raccolta **Film da registrare** e il link TMDB nella finestra dei film in guida, aggiungi questo tag prima di `</body>` in una copia dell’`index.html` di Jellyfin Web.
 
 ```html
-<script type="module" src="ConfigurationPage?name=guidatvfilmsweb&amp;v=1.1.3"></script>
+<script type="module" src="ConfigurationPage?name=guidatvfilmsweb&amp;v=1.1.4"></script>
 ```
 
 In Docker puoi montare la copia in sola lettura su `/jellyfin/jellyfin-web/index.html`. Parti dall’`index.html` della versione di Jellyfin che usi e rigenera la copia a ogni aggiornamento di Jellyfin Web. I comandi della raccolta richiedono il permesso di gestire le registrazioni.

@@ -1,3 +1,20 @@
+export function tmdbLink(title, id) {
+    const link = document.createElement('a');
+    link.href = Number.isSafeInteger(id) && id > 0
+        ? `https://www.themoviedb.org/movie/${id}`
+        : `https://www.themoviedb.org/search/movie?query=${encodeURIComponent(title)}`;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'TMDB';
+    link.addEventListener('click', event => {
+        const shell = window.NativeShell;
+        if (!window.ExpoAppInfo || typeof shell?.openUrl !== 'function') return;
+        event.preventDefault();
+        shell.openUrl(link.href, link.target);
+    });
+    return link;
+}
+
 export function mountFilms(view, apiClient, { includeTimers = true } = {}) {
     const status = view.querySelector('[data-status]');
     const list = view.querySelector('[data-films]');
@@ -14,17 +31,6 @@ export function mountFilms(view, apiClient, { includeTimers = true } = {}) {
         scheduled: 'Programmato', review: 'Da confermare',
         recording: 'In registrazione', waiting: 'In attesa del NAS'
     };
-
-    function tmdbLink(title, id) {
-        const link = document.createElement('a');
-        link.href = Number.isSafeInteger(id) && id > 0
-            ? `https://www.themoviedb.org/movie/${id}`
-            : `https://www.themoviedb.org/search/movie?query=${encodeURIComponent(title)}`;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = 'TMDB';
-        return link;
-    }
 
     async function showTimers() {
         timerStatus.textContent = 'Caricamento…';
