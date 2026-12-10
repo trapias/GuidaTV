@@ -136,6 +136,44 @@ Il player web legge l’MP4 dal NAS e salva il punto di visione nel browser. Puo
 
 Con un NAS configurato, imposta `RECORDINGS_RAI=1` o `RECORDINGS_TV8=1` per abilitare le sorgenti sperimentali dei player ufficiali. Per RaiPlay sono supportati Rai 1, Rai 2, Rai 3, Rai 4, Rai 5, Rai Movie, Rai Premium, Rai Gulp, Rai Yoyo, Rai Storia, Rai News 24, Rai Sport e Italiana. Valgono i limiti geografici e gli oscuramenti del flusso. GuidaTV richiede un nuovo indirizzo al player ufficiale a ogni tentativo. Le interruzioni possono lasciare salti nel video o produrre una registrazione parziale.
 
+## Guida, dirette e registrazioni in Jellyfin
+
+### Plugin GuidaTV per Jellyfin 12.4
+
+Il plugin aggiunge i canali e la guida a **TV in diretta**. Le prenotazioni dalla guida, con i relativi margini, passano alla stessa coda di GuidaTV. Puoi modificarle o annullarle da entrambe le interfacce. I file vengono archiviati sul NAS con le impostazioni di GuidaTV. **Registra la serie** segue il titolo su quel canale, con i margini predefiniti di GuidaTV.
+
+In **TV in diretta → Programmazione** trovi le prenotazioni della coda di GuidaTV. I file già salvati si vedono nelle librerie Jellyfin del NAS. La raccolta **Film da registrare** mostra i titoli in ricerca, da confermare e già programmati. Puoi gestirli dal pannello **Plugin → GuidaTV → Impostazioni** oppure direttamente dalla raccolta con l’estensione Web qui sotto.
+
+1. Genera un token con `openssl rand -hex 32`, impostalo in `.env` come `GUIDATV_LIVETV_BACKEND_TOKEN` e applica con `docker compose up -d --build web`.
+2. Con il .NET 10 SDK esegui `dotnet build jellyfin-plugin -c Release`. Copia `jellyfin-plugin/bin/Release/net10.0/GuidaTV.Jellyfin.dll` nella sottocartella `GuidaTV` dei plugin di Jellyfin. Nell’immagine Docker ufficiale il percorso è `/config/plugins/GuidaTV/`.
+3. Crea `/config/plugins/configurations/GuidaTV.Jellyfin.xml` con l’URL di GuidaTV raggiungibile da Jellyfin e lo stesso token. Mantieni il file leggibile soltanto dall’utente di Jellyfin.
+
+   ```xml
+   <GuidaTvConfiguration>
+     <BaseUrl>http://host.docker.internal:8085</BaseUrl>
+     <Token>IL_TOKEN_GENERATO</Token>
+   </GuidaTvConfiguration>
+   ```
+
+4. Se avevi aggiunto un sintonizzatore M3U di GuidaTV, rimuovilo dalla configurazione di Jellyfin per evitare canali doppi. Riavvia Jellyfin e avvia **Aggiorna guida** dalle attività pianificate.
+
+Per abilitare i comandi nella raccolta **Film da registrare** e il link TMDB nella finestra dei film in guida, aggiungi questo tag prima di `</body>` in una copia dell’`index.html` di Jellyfin Web.
+
+```html
+<script type="module" src="ConfigurationPage?name=guidatvfilmsweb&amp;v=1.1.3"></script>
+```
+
+In Docker puoi montare la copia in sola lettura su `/jellyfin/jellyfin-web/index.html`. Parti dall’`index.html` della versione di Jellyfin che usi e rigenera la copia a ogni aggiornamento di Jellyfin Web. I comandi della raccolta richiedono il permesso di gestire le registrazioni.
+
+### M3U e XMLTV
+
+Nella configurazione di **TV in diretta** di Jellyfin aggiungi un sintonizzatore M3U e una guida XMLTV. Usa l’indirizzo di GuidaTV raggiungibile da Jellyfin, seguito da questi percorsi.
+
+- M3U `/api/livetv/channels.m3u?channels=rete4,20mediaset`
+- XMLTV `/api/livetv/guide.xml?channels=rete4,20mediaset`
+
+Il parametro `channels` accetta gli ID dei canali separati da virgole. Puoi ometterlo per esportare tutti i canali con una diretta disponibile come flusso, incluse le sorgenti RaiPlay e TV8 quando abilitate. I canali per cui GuidaTV offre soltanto un collegamento al sito dell’emittente restano fuori. In questa configurazione il pulsante **Registra** di Jellyfin usa la coda nativa di Jellyfin. [Configurazione TV in diretta di Jellyfin](https://jellyfin.org/docs/general/server/live-tv/setup-guide/)
+
 ## Schermate
 
 ### Desktop

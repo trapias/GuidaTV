@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseTime, parseXmltv, groupOf } from '../src/xmltv.js'
+import { parseTime, parseXmltv, groupOf, selectXmltvChannels } from '../src/xmltv.js'
 import { Store } from '../src/store.js'
 import channelLogos from '../src/logos.json' with { type: 'json' }
 
@@ -11,6 +11,14 @@ const XML = `<?xml version="1.0"?><tv>
 <programme start="20261117110000 +0100" stop="20261117120000 +0100" channel="rai1"><title>Duplicato</title></programme>
 <programme start="20261117120000 +0100" stop="20261117110000 +0100" channel="rai1"><title>Invalido</title></programme>
 </tv>`
+
+test('l’export XMLTV mantiene gli identificativi e i metadati dei soli canali selezionati', () => {
+  const source = XML.replace('<channel id="rai1">', '<channel id="20mediaset"><display-name>20 Mediaset</display-name></channel><channel id="rai1">')
+    .replace('</tv>', '<programme start="20261117100000 +0100" stop="20261117110000 +0100" channel="20mediaset"><title>Altro</title></programme></tv>')
+  const result = parseXmltv(selectXmltvChannels(source, new Set(['rai1'])))
+  assert.deepEqual([...result.keys()], ['rai1'])
+  assert.deepEqual(result.get('rai1').programmes[0], parseXmltv(source).get('rai1').programmes[0])
+})
 
 test('parseTime gestisce offset', () => {
   assert.equal(parseTime('20261117100000 +0100'), Date.UTC(2026, 10, 17, 9))

@@ -1,13 +1,27 @@
-import { XMLParser } from 'fast-xml-parser'
+import { XMLBuilder, XMLParser } from 'fast-xml-parser'
 import { programmeType } from './programme-type.js'
 
-const parser = new XMLParser({
+const xmlOptions = {
   ignoreAttributes: false,
   attributeNamePrefix: '@',
   textNodeName: '#t',
   isArray: name => name === 'channel' || name === 'programme',
   processEntities: true,
-})
+}
+const parser = new XMLParser(xmlOptions)
+const exportParser = new XMLParser({ ...xmlOptions, parseTagValue: false })
+const builder = new XMLBuilder({ ...xmlOptions, suppressBooleanAttributes: false })
+
+export function selectXmltvChannels(xml, ids) {
+  const { tv } = exportParser.parse(xml)
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + builder.build({
+    tv: {
+      '@generator-info-name': 'GuidaTV',
+      channel: (tv?.channel || []).filter(channel => ids.has(channel['@id'])),
+      programme: (tv?.programme || []).filter(programme => ids.has(programme['@channel'])),
+    },
+  })
+}
 
 // "20261116234600 +0000" -> epoch ms
 export function parseTime(s) {

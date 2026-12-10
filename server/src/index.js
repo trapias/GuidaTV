@@ -1,12 +1,14 @@
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
+import { timingSafeEqual } from 'node:crypto'
 import { readFile, statfs } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Store } from './store.js'
 import { loadLcn } from './lcn.js'
-import { loadPlaylist, matchStreams, singleM3u } from './streams.js'
+import { livePlaylist, loadPlaylist, matchStreams, singleM3u } from './streams.js'
+import { selectXmltvChannels } from './xmltv.js'
 import { streamInputArgs } from './ffmpeg.js'
 import { archivedName, Recordings } from './recordings.js'
 import { playerSession, recordingMedia } from './recording-player.js'
@@ -78,19 +80,43 @@ if (recordings && process.env.RECORDINGS_BROWSER === '1') {
 // in un unico MPEG-TS senza ricodificare (-c copy). Un ffmpeg per spettatore, chiuso alla disconnessione.
 const MAX_MUX = Number(process.env.MAX_MUX || 4)
 let muxing = 0
-const playUrl = (req, id, s) => (s.mux ? `http://${req.headers.host}/api/live/${encodeURIComponent(id)}.ts` : s.url)
-function liveMux(id, req, res) {
-  const s = store.streams.get(id)
-  if (!s?.mux) return json(res, { error: 'nessuno stream' }, 404)
+const playUrl = (req, id, s) => (s.mux || s.resolve ? `http://${req.headers.host}/api/live/${encodeURIComponent(id)}.ts` : s.url)
+function liveSource(id) {
+  const stream = store.streams.get(id)
+  return stream && !stream.web ? stream : recordingSources.get(id)
+}
+
+function liveChannels(selected) {
+  return store.listChannels().flatMap(channel => {
+    const stream = liveSource(channel.id)
+    if (!stream || (selected && !selected.has(channel.id))) return []
+    return [{ ...channel, stream }]
+  })
+}
+
+async function liveMux(id, req, res) {
+  const source = liveSource(id)
+  if (!source) return json(res, { error: 'nessuno stream' }, 404)
+  if (req.method === 'HEAD') return res.writeHead(200, { 'content-type': 'video/mp2t', 'cache-control': 'no-store' }).end()
   if (muxing >= MAX_MUX) return json(res, { error: 'troppi stream attivi' }, 503)
-  const ff = spawn('ffmpeg', [...streamInputArgs(s), 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] })
   muxing++
-  let done = false
-  const end = () => { if (done) return; done = true; muxing--; ff.kill('SIGKILL') }
+  const abort = new AbortController()
+  let ff
+  const end = () => {
+    if (abort.signal.aborted) return
+    abort.abort()
+    muxing--
+    ff?.kill('SIGKILL')
+  }
+  res.on('close', end)
+  let stream
+  try { stream = source.resolve ? await source.resolve(abort.signal) : source }
+  catch { if (!abort.signal.aborted) json(res, { error: 'Diretta non disponibile' }, 502); end(); return }
+  if (abort.signal.aborted) return
+  ff = spawn('ffmpeg', [...streamInputArgs(stream), 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] })
   ff.stderr.on('data', d => console.warn(`ffmpeg ${id}: ${String(d).trim().slice(0, 300)}`))
   ff.on('error', e => { console.error('ffmpeg non avviabile:', e.message); end(); if (!res.headersSent) json(res, { error: 'ffmpeg non disponibile' }, 502); else res.destroy() })
   ff.on('close', () => { end(); res.end() })
-  res.on('close', end)
   res.writeHead(200, { 'content-type': 'video/mp2t', 'cache-control': 'no-store' })
   ff.stdout.pipe(res)
 }
@@ -243,9 +269,14 @@ async function movieWishApi(q, res, method) {
   return json(res, wish, 201, 'no-store')
 }
 
-async function recordingApi(q, res, req) {
+async function recordingApi(q, res, req, liveTvBackend = false) {
   if (!recordings) return json(res, { error: 'Registrazioni disattivate' }, 404)
   if (req.method === 'GET' || req.method === 'HEAD') {
+    if (liveTvBackend && q.get('view') !== 'series') {
+      return json(res, recordings.list().filter(row => ['scheduled', 'recording', 'waiting'].includes(row.status))
+        .map(({ id, channel, title, kind, start, end, captureFrom, captureTo, seriesId, status }) =>
+          ({ id, channel, title, kind, start, end, captureFrom, captureTo, seriesId, status })), 200, 'no-store')
+    }
     if (q.get('view') === 'series') return json(res, recordings.listSeries(), 200, 'no-store')
     if (q.get('view') === 'movies') return json(res, { movies: recordings.movies.list(), tmdb: tmdb.searchable }, 200, 'no-store')
     if (q.get('view') === 'tmdb') {
@@ -264,7 +295,7 @@ async function recordingApi(q, res, req) {
     }), 200, 'no-store')
   }
   if (!['POST', 'PATCH', 'DELETE'].includes(req.method)) return json(res, { error: 'Metodo non consentito' }, 405)
-  if (!sameOrigin(req)) {
+  if (!liveTvBackend && !sameOrigin(req)) {
     return json(res, { error: 'Richiesta da un’altra origine' }, 403)
   }
   if (q.get('action') === 'movie') return movieWishApi(q, res, req.method)
@@ -376,6 +407,59 @@ async function recordingApi(q, res, req) {
   return json(res, publicRecording(added), 201, 'no-store')
 }
 
+const liveTvToken = process.env.LIVETV_BACKEND_TOKEN || ''
+async function liveTvBackend(url, req, res) {
+  if (!liveTvToken) return json(res, { error: 'Integrazione Jellyfin disattivata' }, 404, 'no-store')
+  const expected = Buffer.from(`Bearer ${liveTvToken}`)
+  const received = Buffer.from(req.headers.authorization || '')
+  if (received.length !== expected.length || !timingSafeEqual(received, expected)) {
+    return json(res, { error: 'Autenticazione richiesta' }, 401, 'no-store')
+  }
+  const q = url.searchParams
+  const read = req.method === 'GET' || req.method === 'HEAD'
+  switch (url.pathname.slice('/api/livetv/backend/'.length)) {
+    case 'channels':
+      if (read) return json(res, liveChannels().map(({ id, name, lcn, logo }) => ({ id, name, lcn, logo })), 200, 'no-store')
+      break
+    case 'programmes': {
+      if (!read) break
+      const { programmes = [] } = store.channels.get(q.get('c')) || {}
+      const from = num(q.get('from'), Date.now())
+      const to = num(q.get('to'), from + 4 * 86400000)
+      return json(res, await Promise.all(programmes.filter(p => p.e > from && p.s < to)
+        .map(async ({ s, e, t, sub, episode, cat, type, releaseYear, desc, img }) => ({
+          s, e, t, sub, episode, cat, type, releaseYear, desc, img,
+          tmdbId: type === 'movie' ? await tmdb.cachedId(t, releaseYear) : null,
+        }))), 200, 'no-store')
+    }
+    case 'defaults':
+      if (read && recordings) return json(res, { before: recordings.before / 1000, after: recordings.after / 1000 }, 200, 'no-store')
+      break
+    case 'wishes':
+      if (!recordings) break
+      if (read) return json(res, recordings.movies.list(), 200, 'no-store')
+      if (req.method === 'POST' || req.method === 'DELETE') return movieWishApi(q, res, req.method)
+      break
+    case 'wish-search':
+      if (read && recordings) {
+        try { return json(res, { enabled: tmdb.searchable, results: await tmdb.searchMovies(q.get('q')) }, 200, 'no-store') }
+        catch { return json(res, { error: 'Ricerca TMDB non disponibile' }, 502, 'no-store') }
+      }
+      break
+    case 'wish-match':
+      if (read) {
+        try { return json(res, { url: await tmdb.lookup(q.get('title'), q.get('year')) }, 200, 'no-store') }
+        catch { return json(res, { url: null }, 200, 'no-store') }
+      }
+      break
+    case 'timers':
+      if ((q.has('view') && q.get('view') !== 'series') ||
+          (q.has('action') && !['series', 'manual'].includes(q.get('action')))) break
+      return recordingApi(q, res, req, true)
+  }
+  return json(res, { error: 'Operazione Jellyfin non disponibile' }, 400, 'no-store')
+}
+
 async function api(url, res, req) {
   const q = url.searchParams
   switch (url.pathname) {
@@ -385,6 +469,31 @@ async function api(url, res, req) {
       ...channel, recordable: Boolean(recordings && recordings.source(channel.id)),
     })))
     case '/api/live': return json(res, { error: 'usa /api/live/<id>.ts' }, 404)
+    case '/api/livetv/plugin/manifest.json':
+    case '/api/livetv/plugin/GuidaTV.zip': {
+      const filename = url.pathname.endsWith('.json') ? 'manifest.json' : 'GuidaTV.zip'
+      const type = filename === 'manifest.json' ? 'application/json' : 'application/zip'
+      try {
+        const body = await readFile(join(DATA_DIR, 'jellyfin-plugin', filename))
+        return res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' }).end(body)
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+        return json(res, { error: 'Catalogo locale non configurato' }, 404)
+      }
+    }
+    case '/api/livetv/channels.m3u':
+    case '/api/livetv/guide.xml': {
+      const selected = q.has('channels') ? new Set(q.get('channels').split(',').map(id => id.trim())) : null
+      const channels = liveChannels(selected)
+      if (!store.loadedAt || !store.streams.size) return json(res, { error: 'Guida o dirette in caricamento' }, 503)
+      const playlist = url.pathname.endsWith('.m3u')
+      const type = playlist ? 'audio/x-mpegurl' : 'application/xml'
+      const body = playlist
+        ? livePlaylist(channels, (id, stream) => playUrl(req, id, stream))
+        : selectXmltvChannels(store.xml, new Set(channels.map(channel => channel.id)))
+      res.writeHead(200, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-cache' })
+      return res.end(body)
+    }
     case '/api/stream': { // per i player con schema URL personalizzato
       const s = store.streams.get(q.get('c'))
       return s && !s.web ? json(res, { url: playUrl(req, q.get('c'), s), name: store.channels.get(q.get('c')).name }) : json(res, { error: 'nessuno stream' }, 404)
@@ -440,6 +549,7 @@ async function serveStatic(pathname, res) {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x')
+    if (url.pathname.startsWith('/api/livetv/backend/')) return await liveTvBackend(url, req, res)
     if (url.pathname === '/api/recordings') return await recordingApi(url.searchParams, res, req)
     if (url.pathname === '/api/epg/refresh') return epgRefreshApi(req, res)
     if (url.pathname === '/api/setup') return await setupApi(req, res)
@@ -449,7 +559,7 @@ const server = createServer(async (req, res) => {
       json(res, { error: 'Player disattivato' }, 404, 'no-store')
     if (url.pathname.startsWith('/api/')) {
       const m = /^\/api\/live\/([^/]+)\.ts$/.exec(url.pathname)
-      if (m) return liveMux(decodeURIComponent(m[1]), req, res)
+      if (m) return await liveMux(decodeURIComponent(m[1]), req, res)
       return await api(url, res, req)
     }
     return await serveStatic(url.pathname, res)

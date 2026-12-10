@@ -1,0 +1,27 @@
+<div id="guidaTvFilms" data-role="page" class="page type-interior pluginConfigurationPage" data-controller="__plugin/guidatvfilmsjs">
+    <div data-role="content" class="content-primary">
+        <section data-scheduled>
+            <h2>Registrazioni programmate</h2>
+            <a href="#/livetv?tab=4">Apri Programmazione in TV in diretta</a>
+            <p data-timer-status role="status"></p>
+            <ul data-timers></ul>
+        </section>
+        <h2 data-films-heading>Film da registrare</h2>
+        <form data-search>
+            <label>Titolo su TMDB <input name="query" type="search" required maxlength="200"></label>
+            <button type="submit">Cerca su TMDB</button>
+        </form>
+        <ul data-results></ul>
+        <details>
+            <summary>Aggiungi a mano</summary>
+            <form data-manual>
+                <label>Titolo <input name="title" required maxlength="200"></label>
+                <label>Anno (facoltativo) <input name="year" type="number" min="1800" max="2199"></label>
+                <button type="submit">Registra quando passa in TV</button>
+            </form>
+        </details>
+        <p><label><input type="checkbox" data-title-only> Registra anche se coincide solo il titolo esatto</label></p>
+        <p data-status role="status"></p>
+        <ul data-films></ul>
+    </div>
+</div>

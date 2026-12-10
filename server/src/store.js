@@ -16,6 +16,7 @@ export class Store {
     this.dataDir = dataDir
     this.log = log
     this.channels = new Map()
+    this.xml = ''
     this.hash = ''
     this.loadedAt = 0
     this.lastError = ''
@@ -26,6 +27,7 @@ export class Store {
     if (channels.size === 0) throw new Error('guide.xml senza canali')
     for (const ch of channels.values()) for (const p of ch.programmes) p.k = fold(`${p.t} ${p.sub}`)
     this.channels = channels
+    this.xml = xml
     this.hash = createHash('sha1').update(xml).digest('hex')
     this.loadedAt = Date.now()
   }

@@ -11,6 +11,7 @@ const MISS_TTL = 7 * 86400000
 const MAX_ENTRIES = 5000
 
 const key = text => String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+const lookupKey = (title, year) => `${key(title)}|${year || 0}`
 
 // Senza credenziali legge la pagina di ricerca pubblica; con una chiave API v3 o un token v4 (JWT) usa l'API.
 export function createTmdb({ credential = '', cacheFile, fetchImpl = fetch, now = Date.now } = {}) {
@@ -82,6 +83,11 @@ export function createTmdb({ credential = '', cacheFile, fetchImpl = fetch, now 
 
   return {
     searchable: Boolean(credential),
+    async cachedId(title, year) {
+      await load()
+      const url = cache.get(lookupKey(title, year))?.url
+      return /^https:\/\/www\.themoviedb\.org\/movie\/(\d+)$/.exec(url || '')?.[1] || null
+    },
     async searchMovies(query) {
       if (!credential) return []
       const title = String(query || '').trim().slice(0, 200)
@@ -101,7 +107,7 @@ export function createTmdb({ credential = '', cacheFile, fetchImpl = fetch, now 
       year = /^(?:18|19|20|21)\d{2}$/.test(year) ? Number(year) : 0
       if (!title) return null
       await load()
-      const id = `${key(title)}|${year}`
+      const id = lookupKey(title, year)
       const hit = cache.get(id)
       if (hit && (hit.url || now() - hit.at < MISS_TTL)) return hit.url
       if (pending.has(id)) return pending.get(id)

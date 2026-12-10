@@ -1,8 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseM3u, matchStreams, singleM3u } from '../src/streams.js'
+import { livePlaylist, parseM3u, matchStreams, singleM3u } from '../src/streams.js'
 import { loadLcn } from '../src/lcn.js'
 import { raiLiveStream, raiRelinker } from '../src/rai.js'
+
+test('la playlist TV esporta ID XMLTV, numeri canale e URL riproducibili', () => {
+  const playlist = livePlaylist([
+    { id: 'rete4', name: 'Rete 4', lcn: 4, stream: { mux: true, ua: 'solo sul server' } },
+    { id: '20mediaset', name: '20 Mediaset', lcn: 20, stream: { ua: 'player' } },
+  ], id => `http://river.test/api/live/${id}.ts`)
+  const items = parseM3u(playlist)
+  assert.deepEqual(items.map(item => [item.attrs['tvg-id'], item.attrs['tvg-chno'], item.ua]), [
+    ['rete4', '4', ''], ['20mediaset', '20', 'player'],
+  ])
+})
 
 const M3U = `#EXTM3U
 #EXTINF:-1 tvg-id="Rai1.it@HD" http-user-agent="UA/1",Rai 1 HD (1080p)

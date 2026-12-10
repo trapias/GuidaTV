@@ -56,6 +56,24 @@ export async function loadPlaylist(source, dataDir) {
 }
 
 const q = s => s.replace(/[\r\n]/g, ' ')
+const attribute = value => q(value).replaceAll('"', '')
+
+export function livePlaylist(channels, streamUrl) {
+  return ['#EXTM3U', ...channels.flatMap(({ id, name, lcn, logo, stream }) => {
+    const attrs = [
+      `tvg-id="${attribute(id)}"`,
+      lcn && `tvg-chno="${lcn}"`,
+      logo && `tvg-logo="${attribute(logo)}"`,
+    ].filter(Boolean).join(' ')
+    return [
+      `#EXTINF:-1 ${attrs},${q(name)}`,
+      !stream.mux && !stream.resolve && stream.ua && `#EXTVLCOPT:http-user-agent=${q(stream.ua)}`,
+      !stream.mux && !stream.resolve && stream.referrer && `#EXTVLCOPT:http-referrer=${q(stream.referrer)}`,
+      streamUrl(id, stream),
+    ].filter(Boolean)
+  }), ''].join('\r\n')
+}
+
 // Playlist di una sola voce: i player (VLC in testa) la aprono direttamente.
 export function singleM3u(name, s, url = s.url) {
   return ['#EXTM3U', `#EXTINF:-1,${q(name)}`,
