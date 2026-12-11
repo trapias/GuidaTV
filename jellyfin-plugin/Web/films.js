@@ -15,12 +15,56 @@ export function tmdbLink(title, id) {
     return link;
 }
 
+function filmCard(film, id) {
+    const item = document.createElement('li');
+    item.className = 'gtv-film-card';
+    const poster = document.createElement('span');
+    poster.className = 'gtv-film-poster';
+    poster.setAttribute('aria-hidden', 'true');
+    const icon = document.createElement('span');
+    icon.className = 'material-icons movie';
+    poster.append(icon);
+    if (/^https:\/\/image\.tmdb\.org\/t\/p\/w\d+\/[\w-]+\.(?:jpg|png)$/i.test(film.poster || '')) {
+        const image = document.createElement('img');
+        image.alt = '';
+        image.loading = 'lazy';
+        image.referrerPolicy = 'no-referrer';
+        image.addEventListener('load', () => { icon.hidden = true; }, { once: true });
+        image.addEventListener('error', () => image.remove(), { once: true });
+        image.src = film.poster;
+        poster.append(image);
+    }
+    const info = document.createElement('div');
+    info.className = 'gtv-film-info';
+    const title = document.createElement('strong');
+    title.className = 'gtv-film-title';
+    title.textContent = film.title;
+    const meta = document.createElement('div');
+    meta.className = 'gtv-film-meta';
+    if (film.year) {
+        const year = document.createElement('span');
+        year.className = 'gtv-film-year';
+        year.textContent = film.year;
+        meta.append(year);
+    }
+    info.append(title, meta);
+    const actions = document.createElement('div');
+    actions.className = 'gtv-film-actions';
+    const link = tmdbLink(film.title, id);
+    link.className = 'gtv-film-button';
+    link.setAttribute('aria-label', `TMDB: ${film.title}`);
+    actions.append(link);
+    item.append(poster, info, actions);
+    return { item, meta, actions };
+}
+
 export function mountFilms(view, apiClient, { includeTimers = true } = {}) {
     const status = view.querySelector('[data-status]');
     const list = view.querySelector('[data-films]');
     const timerStatus = view.querySelector('[data-timer-status]');
     const timers = view.querySelector('[data-timers]');
     const results = view.querySelector('[data-results]');
+    const resultsSection = view.querySelector('[data-results-section]');
     const searchForm = view.querySelector('[data-search]');
     const manualForm = view.querySelector('[data-manual]');
     const titleOnly = view.querySelector('[data-title-only]');
@@ -53,17 +97,26 @@ export function mountFilms(view, apiClient, { includeTimers = true } = {}) {
         const wishes = initialWishes ?? await apiClient.getJSON(apiClient.getUrl('GuidaTV/Wishes'));
         list.replaceChildren();
         for (const wish of wishes) {
-            const item = document.createElement('li');
-            const state = descriptions[wish.status] || 'In ricerca';
+            const { item, meta, actions } = filmCard(wish, wish.tmdbId);
+            const state = document.createElement('span');
+            state.className = 'gtv-film-state';
+            state.dataset.state = wish.status;
+            state.textContent = descriptions[wish.status] || 'In ricerca';
+            meta.append(state);
+            if (wish.start) {
+                const airing = document.createElement('span');
+                airing.className = 'gtv-film-airing';
+                airing.textContent = [wish.channelName, date(wish.start)].filter(Boolean).join(' · ');
+                meta.append(airing);
+            }
             const remove = document.createElement('button');
             remove.type = 'button';
+            remove.className = 'gtv-film-button';
             remove.textContent = 'Rimuovi';
             remove.setAttribute('aria-label', `Rimuovi ${label(wish)}`);
             remove.addEventListener('click', () => change(remove, 'DELETE',
                 `GuidaTV/Wishes/${encodeURIComponent(wish.id)}`, undefined, 'Film rimosso dalla lista.'));
-            item.append(label(wish), ' · ', state);
-            if (wish.start) item.append(' · ', wish.channelName || '', ' ', date(wish.start));
-            item.append(' · ', tmdbLink(wish.title, wish.tmdbId), ' ', remove);
+            actions.append(remove);
             if (wish.candidates?.length) {
                 const details = document.createElement('details');
                 const summary = document.createElement('summary');
@@ -110,20 +163,23 @@ export function mountFilms(view, apiClient, { includeTimers = true } = {}) {
         const button = event.submitter || searchForm.querySelector('button');
         button.disabled = true;
         results.replaceChildren();
+        resultsSection.hidden = true;
         status.textContent = 'Ricerca in corso…';
         try {
             const found = await apiClient.getJSON(apiClient.getUrl('GuidaTV/Wishes/Search', { q }));
             status.textContent = found.results.length ? ''
                 : found.enabled ? 'Nessun film trovato.' : 'TMDB va configurato in GuidaTV. Puoi aggiungere il titolo a mano.';
             for (const film of found.results) {
-                const item = document.createElement('li');
+                const { item, actions } = filmCard(film, film.id);
                 const add = document.createElement('button');
                 add.type = 'button';
+                add.className = 'gtv-film-button gtv-film-button--primary';
                 add.textContent = 'Registra quando passa in TV';
                 add.addEventListener('click', () => change(add, 'POST', 'GuidaTV/Wishes', { Tmdb: film.id }, 'Film aggiunto alla lista.'));
-                item.append(label(film), ' · ', tmdbLink(film.title, film.id), ' ', add);
+                actions.append(add);
                 results.append(item);
             }
+            resultsSection.hidden = !found.results.length;
         } catch {
             status.textContent = 'Ricerca TMDB non disponibile.';
         } finally {

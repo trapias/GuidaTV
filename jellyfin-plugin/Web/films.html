@@ -1,27 +1,124 @@
 <div id="guidaTvFilms" data-role="page" class="page type-interior pluginConfigurationPage" data-controller="__plugin/guidatvfilmsjs">
     <div data-role="content" class="content-primary">
-        <section data-scheduled>
-            <h2>Registrazioni programmate</h2>
-            <a href="#/livetv?tab=4">Apri Programmazione in TV in diretta</a>
-            <p data-timer-status role="status"></p>
-            <ul data-timers></ul>
-        </section>
-        <h2 data-films-heading>Film da registrare</h2>
-        <form data-search>
-            <label>Titolo su TMDB <input name="query" type="search" required maxlength="200"></label>
-            <button type="submit">Cerca su TMDB</button>
-        </form>
-        <ul data-results></ul>
-        <details>
-            <summary>Aggiungi a mano</summary>
-            <form data-manual>
-                <label>Titolo <input name="title" required maxlength="200"></label>
-                <label>Anno (facoltativo) <input name="year" type="number" min="1800" max="2199"></label>
-                <button type="submit">Registra quando passa in TV</button>
-            </form>
-        </details>
-        <p><label><input type="checkbox" data-title-only> Registra anche se coincide solo il titolo esatto</label></p>
-        <p data-status role="status"></p>
-        <ul data-films></ul>
+        <style>
+            .libraryPage:has(.gtv-films) > .alphaPicker { display: none; }
+            .gtv-films {
+                --gtv-surface: color-mix(in srgb, currentColor 6%, transparent);
+                --gtv-border: color-mix(in srgb, currentColor 15%, transparent);
+                margin: 0 auto;
+                max-width: 70rem;
+                padding: clamp(1rem, 3vw, 2.5rem) 0 3rem;
+            }
+            .gtv-films h1 { font-size: clamp(1.65rem, 3vw, 2.3rem); margin: 0 0 1.15rem; }
+            .gtv-films h2 { font-size: 1.16rem; margin: 0 0 .85rem; }
+            .gtv-film-search, .gtv-film-card {
+                background: var(--gtv-surface);
+                border: 1px solid var(--gtv-border);
+                border-radius: .7rem;
+            }
+            .gtv-film-search { padding: clamp(.85rem, 2vw, 1.25rem); max-width: 45rem; }
+            .gtv-film-form { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+            .gtv-film-form label { display: grid; flex: 1 1 12rem; min-width: 0; gap: .4rem; }
+            .gtv-film-form label:has([name="year"]) { flex: 0 1 9rem; }
+            .gtv-film-form input {
+                box-sizing: border-box;
+                width: 100%;
+                min-height: 2.65rem;
+                background: var(--gtv-surface);
+                border: 1px solid var(--gtv-border);
+                border-radius: .45rem;
+                padding: .5rem .7rem;
+                color: inherit;
+                font: inherit;
+            }
+            .gtv-film-actions { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+            .gtv-film-button {
+                box-sizing: border-box;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                min-height: 2.65rem;
+                border: 1px solid var(--gtv-border);
+                border-radius: .45rem;
+                padding: .45rem .7rem;
+                background: var(--gtv-surface);
+                color: inherit;
+                cursor: pointer;
+                font: inherit;
+                font-size: .88rem;
+                font-weight: 600;
+                text-align: center;
+                text-decoration: none;
+            }
+            .gtv-film-button:hover { background: var(--gtv-border); }
+            .gtv-film-button--primary { background: #007096; border-color: transparent; color: white; }
+            .gtv-film-button--primary:hover { background: #005e7d; }
+            .gtv-film-button:disabled { cursor: wait; opacity: .6; }
+            .gtv-films :is(input, button, a, summary):focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+            .gtv-film-options { margin-top: .9rem; }
+            .gtv-film-options > label { display: flex; align-items: baseline; gap: .45rem; }
+            .gtv-film-options details { margin-top: .65rem; }
+            .gtv-films summary { cursor: pointer; }
+            .gtv-film-options details[open] summary { margin-bottom: .65rem; }
+            .gtv-film-section { margin-top: 1.45rem; }
+            .gtv-film-status:empty { display: none; }
+            .gtv-film-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: .65rem; margin: 0; padding: 0; list-style: none; }
+            .gtv-film-card { display: grid; grid-template-columns: 2.9rem minmax(0, 1fr); align-content: start; gap: .4rem .8rem; padding: .7rem; }
+            .gtv-film-poster { display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; border-radius: .3rem; background: var(--gtv-border); grid-row: span 2; }
+            .gtv-film-poster > * { grid-area: 1 / 1; }
+            .gtv-film-poster img { width: 100%; height: 100%; object-fit: cover; }
+            .gtv-film-info { align-self: start; overflow-wrap: anywhere; }
+            .gtv-film-title { display: block; font-size: 1rem; line-height: 1.3; }
+            .gtv-film-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .55rem; margin: .25rem 0 0; font-size: .84rem; }
+            .gtv-film-year, .gtv-film-airing { opacity: .8; }
+            .gtv-film-state { padding: .12rem .45rem; border-radius: .35rem; background: var(--gtv-border); }
+            .gtv-film-state[data-state="review"] { background: #73550d; color: #fff3cc; }
+            .gtv-film-state:is([data-state="scheduled"], [data-state="recording"]) { background: #17593e; color: #def7e9; }
+            .gtv-film-card details { grid-column: 2; font-size: .875rem; }
+            .gtv-film-card details ul { padding-inline-start: 1.2em; margin: .3rem 0; }
+            .gtv-film-credit { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: 1.4rem; }
+            .gtv-film-credit img { width: 3.25rem; display: block; }
+            .gtv-film-credit small { opacity: .8; }
+            @media (max-width: 35rem) { .gtv-film-form label { flex-basis: 100%; } }
+        </style>
+        <div class="gtv-films">
+            <h1>Film da registrare</h1>
+            <section class="gtv-film-search" aria-label="Aggiungi film">
+                <form class="gtv-film-form" data-search>
+                    <label>Titolo su TMDB <input name="query" type="search" required maxlength="200"></label>
+                    <button class="gtv-film-button gtv-film-button--primary" type="submit">Cerca su TMDB</button>
+                </form>
+                <div class="gtv-film-options">
+                    <label><input type="checkbox" data-title-only> Registra anche se coincide solo il titolo esatto</label>
+                    <details>
+                        <summary>Aggiungi a mano</summary>
+                        <form class="gtv-film-form" data-manual>
+                            <label>Titolo <input name="title" required maxlength="200"></label>
+                            <label>Anno (facoltativo) <input name="year" type="number" min="1800" max="2199"></label>
+                            <button class="gtv-film-button gtv-film-button--primary" type="submit">Registra quando passa in TV</button>
+                        </form>
+                    </details>
+                </div>
+            </section>
+            <p class="gtv-film-status" data-status role="status"></p>
+            <section class="gtv-film-section" aria-label="Risultati TMDB" data-results-section hidden>
+                <h2>Risultati TMDB</h2>
+                <ul class="gtv-film-grid" data-results></ul>
+            </section>
+            <section class="gtv-film-section" aria-label="Film in lista">
+                <h2>In lista</h2>
+                <ul class="gtv-film-grid" data-films></ul>
+            </section>
+            <section class="gtv-film-section" data-scheduled>
+                <h2>Registrazioni programmate</h2>
+                <a class="gtv-film-button" href="#/livetv?tab=4">Apri Programmazione in TV in diretta</a>
+                <p data-timer-status role="status"></p>
+                <ul data-timers></ul>
+            </section>
+            <footer class="gtv-film-credit">
+                <img src="https://www.themoviedb.org/assets/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" alt="TMDB" loading="lazy" referrerpolicy="no-referrer">
+                <small lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</small>
+            </footer>
+        </div>
     </div>
 </div>

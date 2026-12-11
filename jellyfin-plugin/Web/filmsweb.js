@@ -1,4 +1,4 @@
-import { mountFilms, tmdbLink } from './ConfigurationPage?name=guidatvfilmsjs&v=1.1.4';
+import { mountFilms, tmdbLink } from './ConfigurationPage?name=guidatvfilmsjs&v=1.1.5';
 
 const mounted = new WeakSet();
 const channels = new WeakMap();
@@ -59,7 +59,6 @@ async function enhance() {
         panel.dataset.guidaTvFilms = '';
         for (const child of content.children) panel.append(document.importNode(child, true));
         panel.querySelector('[data-scheduled]').hidden = true;
-        panel.querySelector('[data-films-heading]').hidden = true;
         const refresh = mountFilms(panel, apiClient, { includeTimers: false });
         const toolbar = container.parentElement.querySelector('.itemsViewSettingsContainer');
         container.before(panel);

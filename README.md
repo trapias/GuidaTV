@@ -144,6 +144,8 @@ Il plugin aggiunge i canali e la guida a **TV in diretta**. Le prenotazioni dall
 
 In **TV in diretta → Programmazione** trovi le prenotazioni della coda di GuidaTV. I file già salvati si vedono nelle librerie Jellyfin del NAS. La raccolta **Film da registrare** mostra i titoli in ricerca, da confermare e già programmati. Puoi gestirli dal pannello **Plugin → GuidaTV → Impostazioni** oppure direttamente dalla raccolta con l’estensione Web qui sotto.
 
+[Schermate dell’integrazione con Jellyfin](#jellyfin)
+
 1. Genera un token con `openssl rand -hex 32`, impostalo in `.env` come `GUIDATV_LIVETV_BACKEND_TOKEN` e applica con `docker compose up -d --build web`.
 2. Con il .NET 10 SDK esegui `dotnet build jellyfin-plugin -c Release`. Copia `jellyfin-plugin/bin/Release/net10.0/GuidaTV.Jellyfin.dll` nella sottocartella `GuidaTV` dei plugin di Jellyfin. Nell’immagine Docker ufficiale il percorso è `/config/plugins/GuidaTV/`.
 3. Crea `/config/plugins/configurations/GuidaTV.Jellyfin.xml` con l’URL di GuidaTV raggiungibile da Jellyfin e lo stesso token. Mantieni il file leggibile soltanto dall’utente di Jellyfin.
@@ -160,7 +162,7 @@ In **TV in diretta → Programmazione** trovi le prenotazioni della coda di Guid
 Per abilitare i comandi nella raccolta **Film da registrare** e il link TMDB nella finestra dei film in guida, aggiungi questo tag prima di `</body>` in una copia dell’`index.html` di Jellyfin Web.
 
 ```html
-<script type="module" src="ConfigurationPage?name=guidatvfilmsweb&amp;v=1.1.4"></script>
+<script type="module" src="ConfigurationPage?name=guidatvfilmsweb&amp;v=1.1.5"></script>
 ```
 
 In Docker puoi montare la copia in sola lettura su `/jellyfin/jellyfin-web/index.html`. Parti dall’`index.html` della versione di Jellyfin che usi e rigenera la copia a ogni aggiornamento di Jellyfin Web. I comandi della raccolta richiedono il permesso di gestire le registrazioni.
@@ -191,11 +193,35 @@ Il parametro `channels` accetta gli ID dei canali separati da virgole. Puoi omet
 
 ### iPhone
 
-<p>
-  <a href="docs/screenshots/iphone-now.jpg"><img src="docs/screenshots/iphone-now.jpg" width="220" alt="Programmi in onda nella vista Adesso su iPhone"></a>
-  <a href="docs/screenshots/iphone-grid.jpg"><img src="docs/screenshots/iphone-grid.jpg" width="220" alt="Griglia oraria della Guida TV su iPhone"></a>
-  <a href="docs/screenshots/iphone-programme.jpg"><img src="docs/screenshots/iphone-programme.jpg" width="220" alt="Scheda delle qualifiche del GP del Portogallo su iPhone"></a>
-</p>
+| Adesso | Griglia | Scheda programma |
+| --- | --- | --- |
+| [![Programmi in onda nella vista Adesso su iPhone](docs/screenshots/iphone-now.jpg)](docs/screenshots/iphone-now.jpg) | [![Griglia oraria della Guida TV su iPhone](docs/screenshots/iphone-grid.jpg)](docs/screenshots/iphone-grid.jpg) | [![Scheda delle qualifiche del GP del Portogallo su iPhone](docs/screenshots/iphone-programme.jpg)](docs/screenshots/iphone-programme.jpg) |
+
+### Jellyfin
+
+![Film da registrare in Jellyfin Web, con ricerca TMDB, locandine e stato di ogni titolo](docs/screenshots/jellyfin-film-da-registrare.png)
+
+<details>
+<summary>Diretta TV, guida e scheda film</summary>
+
+![Programmi in onda nella sezione Diretta TV di Jellyfin](docs/screenshots/jellyfin-programmi.png)
+
+![Griglia del palinsesto di GuidaTV in Jellyfin](docs/screenshots/jellyfin-guida.png)
+
+![Scheda di un film dalla guida, con pulsante TMDB e comando Registra](docs/screenshots/jellyfin-scheda-film.png)
+
+![Elenco dei canali disponibili in Jellyfin](docs/screenshots/jellyfin-canali.png)
+
+</details>
+
+<details>
+<summary>Registrazioni programmate</summary>
+
+![Registrazioni programmate di GuidaTV nella coda di Jellyfin](docs/screenshots/jellyfin-programmazione.png)
+
+La scheda **Registrazioni** di **Diretta TV** mostra l’archivio del DVR di Jellyfin. I video salvati da GuidaTV sul NAS si trovano nelle librerie Jellyfin configurate per quelle cartelle.
+
+</details>
 
 ## Configurazione avanzata
 
@@ -218,4 +244,4 @@ GuidaTV is a self-hosted TV guide and PVR for Italian television. Browse what’
 
 Docker Compose starts the guide without a NAS. The interface is in Italian, and the bundled channels and recording sources are specific to Italian broadcasters.
 
-[Quick start with Docker](#installazione-rapida-con-docker) · [SMB NAS setup](#abilitare-le-registrazioni-sul-nas)
+[Quick start with Docker](#installazione-rapida-con-docker) · [SMB NAS setup](#abilitare-le-registrazioni-sul-nas) · [Custom XMLTV and M3U setup](docs/international-setup.md) · [United States](docs/setup-us.md) · [Europe](docs/setup-europe.md)
