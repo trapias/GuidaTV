@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { resolveCielo } from './sky-live.js'
 
 // Stessa normalizzazione di epg/build-channels.mjs, così "Rai 1 HD" / "Rai1.it@HD" -> "rai1".
 const keyOf = name =>
@@ -40,7 +41,8 @@ export function matchStreams(entries, channelIds) {
     const cands = [fromTvg, e.name].filter(Boolean).map(keyOf).map(k => ALIAS[k] || k)
     const id = cands.find(k => ids.has(k))
     if (!id || map.has(id)) continue // vale la prima voce: l'ordine della playlist è la priorità
-    map.set(id, { url: e.url, ua: e.ua, referrer: e.referrer, mux: e.mux, web: e.web })
+    const resolve = id === 'cielo' && e.attrs.resolve === 'cielo' && !e.web ? resolveCielo : null
+    map.set(id, { url: e.url, ua: e.ua, referrer: e.referrer, mux: e.mux, web: e.web, ...(resolve && { resolve }) })
   }
   return map
 }

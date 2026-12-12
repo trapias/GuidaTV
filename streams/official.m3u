@@ -1,5 +1,5 @@
 #EXTM3U
-# Solo stream ufficiali in chiaro, dai CDN degli editori (Mediaset, TV2000, Warner Bros. Discovery).
+# Stream e pagine ufficiali degli editori.
 # mux="1": audio e video su tracce separate, uniti dal server in un solo flusso (VLC li desincronizza).
 # web="1": il pulsante della diretta apre la pagina ufficiale.
 # Su iPhone i link raiplay.it/dirette/* possono aprire l'app RaiPlay.
@@ -27,6 +27,12 @@ https://live02-seg.msf.cdn.mediaset.net/live/ch-i2/i2-clr.isml/index.m3u8
 https://live02-seg.msf.cdn.mediaset.net/live/ch-kf/kf-clr.isml/index.m3u8
 #EXTINF:-1 tvg-id="27twentyseven" mux="1",27 Twentyseven
 https://live02-seg.msf.cdn.mediaset.net/live/ch-ts/ts-clr.isml/index.m3u8
+#EXTINF:-1 tvg-id="focus" mux="1",Focus
+https://live02-seg.msf.cdn.mediaset.net/live/ch-fu/fu-clr.isml/index.m3u8
+#EXTINF:-1 tvg-id="boing" mux="1",Boing
+https://live02-seg.msf.cdn.mediaset.net/live/ch-kb/kb-clr.isml/index.m3u8
+#EXTINF:-1 tvg-id="cartoonito" mux="1",Cartoonito
+https://live02-seg.msf.cdn.mediaset.net/live/ch-la/la-clr.isml/index.m3u8
 #EXTINF:-1 tvg-id="tv2000",TV2000
 https://hls-live-tv2000.akamaized.net/hls/live/2028510/tv2000/master.m3u8
 #EXTINF:-1 tvg-id="nove",Nove
@@ -43,6 +49,10 @@ https://streaming.aurora.enhanced.live/live/mpc/enl0eG1mLmVncmVzcy5mZDJ2eHI=/out
 https://streaming.aurora.enhanced.live/live/mpc/enl0eG1mLmVncmVzcy5mZDJ2eHI=/out/v1/IT_SIMULCAST/HGTV/CMAF/index.m3u8
 #EXTINF:-1 tvg-id="discoverychannel",Discovery Channel
 https://streaming.aurora.enhanced.live/live/mpc/enl0eG1mLmVncmVzcy5mZDJ2eHI=/out/v1/IT_SIMULCAST/DISCOVERYCHANNEL/CMAF/index.m3u8
+#EXTINF:-1 tvg-id="warnertv",Warner TV
+https://streaming.aurora.enhanced.live/live/mpc/enl0eG1mLmVncmVzcy5mZDJ2eHI=/out/v1/IT_SIMULCAST/WARNERTV/CMAF/index.m3u8
+#EXTINF:-1 tvg-id="cielo" resolve="cielo",Cielo
+https://www.cielotv.it/streaming
 #EXTINF:-1 tvg-id="rai1" web="1",Rai 1
 https://www.raiplay.it/dirette/rai1
 #EXTINF:-1 tvg-id="rai2" web="1",Rai 2
@@ -73,5 +83,9 @@ https://www.raiplay.it/dirette/raiscuola
 https://www.raiplay.it/dirette/italiana
 #EXTINF:-1 tvg-id="la7" web="1",La7
 https://www.la7play.it/dirette/la7
+#EXTINF:-1 tvg-id="la7d" web="1",La7 Cinema
+https://www.la7play.it/dirette/la7-cinema
 #EXTINF:-1 tvg-id="tv8" web="1",TV8
 https://www.tv8.it/streaming
+#EXTINF:-1 tvg-id="skytg24" web="1",Sky TG24
+https://tg24.sky.it/diretta

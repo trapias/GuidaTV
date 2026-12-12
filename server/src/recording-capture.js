@@ -81,7 +81,7 @@ export function captureDynamic(row, source, directory) {
           if (started && code !== 0 && code !== 255 && !(forcedStop && signal === 'SIGKILL')) reason ||= 'Lo stream si è interrotto'
           break
         }
-        failure = bytes ? 'Lo stream si è interrotto' : 'Nessun video ricevuto da TV8'
+        failure = bytes ? 'Lo stream si è interrotto' : `Nessun video ricevuto da ${row.channelName || row.channel}`
         if (bytes && Date.now() - processStarted >= 60000) retry = 10000
       }
       if (Date.now() >= row.start && Date.now() < row.end) reason ||= failure

@@ -53,7 +53,7 @@ Apri **Canali** e scegli cosa mostrare in entrambe le viste. Puoi togliere la sp
 
 ### Visione in diretta
 
-La playlist inclusa contiene stream ufficiali in chiaro di Mediaset, TV2000 e Warner Bros. Discovery. Per Rai, La7 e TV8, il pulsante della diretta apre l’app o il sito ufficiale. I flussi Mediaset sono limitati all’Italia.
+La playlist inclusa contiene dirette ufficiali di Mediaset, TV2000 e Warner Bros. Discovery. Per Cielo (canale 26), GuidaTV richiede al player di Sky un indirizzo aggiornato a ogni apertura. Per Rai, La7, La7 Cinema, TV8 e Sky TG24, il pulsante apre l’app o il sito ufficiale. I flussi degli editori possono avere limiti geografici o oscuramenti durante alcuni programmi.
 
 In **Impostazioni** scegli come aprire gli stream diretti su questo dispositivo. Puoi scaricare una playlist **.m3u** da aprire con VLC, usare uno **schema URL** come `vlc://{url}` o **copiare l’indirizzo**.
 

@@ -73,3 +73,19 @@ test('voci web="1": link ufficiale, non uno stream', () => {
   const m = matchStreams(parseM3u('#EXTM3U\n#EXTINF:-1 tvg-id="rai1" web="1",Rai 1\nhttps://www.raiplay.it/dirette/rai1\n'), ['rai1'])
   assert.equal(m.get('rai1').web, true)
 })
+
+test('la voce ufficiale di Cielo risolve la diretta da Sky e rifiuta un’altra origine', async t => {
+  const playlist = `#EXTM3U
+#EXTINF:-1 tvg-id="cielo" resolve="cielo",Cielo
+https://www.cielotv.it/streaming
+`
+  const channel = matchStreams(parseM3u(playlist), ['cielo']).get('cielo')
+  const url = 'https://hlslive-web-gcdn-skycdn-it.akamaized.net/TACT/11219/cieloweb/master.m3u8?hdnts=test'
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json({ currentStatus: 1, streaming_url: url }))
+
+  assert.deepEqual(await channel.resolve(), { url, hls: true })
+  assert.equal(fetchMock.mock.calls[0].arguments[0].href, 'https://video.sky.it/api/v1/getLivestream?id=2&isMobile=false')
+  fetchMock.mock.mockImplementation(async () => Response.json({ currentStatus: 1, streaming_url: url.replace('https://hlslive-web-gcdn-skycdn-it.akamaized.net', 'https://example.test') }))
+  await assert.rejects(channel.resolve(), /Diretta Cielo non disponibile/)
+  assert.equal(matchStreams(parseM3u(playlist.replace('resolve="cielo"', 'web="1"')), ['cielo']).get('cielo').resolve, undefined)
+})
